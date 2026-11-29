@@ -139,6 +139,7 @@ checks those).
   which the portal counts as use, and prints `auth-status/v1`
   (`logged_in`, `session_valid`). medrec's refresh calls it to keep a
   session alive between imports, so it stays a single pure read and its
-  output keeps that schema.
+  output keeps that schema. `info` declares it as the capability
+  `auth-status-check`, which medrec checks before it runs a keepalive.
 - **Terms.** A sign-in answering `AcceptedLatestTOS: false` means the portal
   wants new terms accepted in its app. fertemr says so and never accepts them.

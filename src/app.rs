@@ -224,6 +224,7 @@ fn dispatch(ctx: &Ctx) -> Result<(), CliError> {
                     "documents",
                     "api",
                     pk_med_records::LOGIN_PROFILES,
+                    AUTH_STATUS_CHECK,
                 ],
             )
             .with_profiles(PROFILES);
@@ -232,6 +233,10 @@ fn dispatch(ctx: &Ctx) -> Result<(), CliError> {
         }
     }
 }
+
+/// `auth status --check` is one pure read the portal counts as use, so a
+/// caller (medrec's refresh) may run it as a keepalive.
+pub const AUTH_STATUS_CHECK: &str = "auth-status-check";
 
 // ------------------------------------------------------------------ auth
 
