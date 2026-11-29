@@ -129,10 +129,16 @@ checks those).
   fractions of 2 to 7 digits, `M/D/YYYY` in the `Display…` fields, and
   `1901-01-01` for "none". fertemr keeps a time only with its zone, and
   treats a year before 1902 as no date.
-- **Sessions are short.** The portal ends a session after somewhere between
-  20 and 40 minutes idle ("Existing session not found"), and may also end one
-  at a fixed age; the exact rule is not confirmed. fertemr keeps no password,
-  so a pull usually starts with a sign-in. When the portal has ended a
-  session, every command is exit 3 naming it.
+- **Sessions end when idle, not at a fixed age.** The portal ends a session
+  after 25 to 30 minutes without a request ("Existing session not found").
+  A session read every 20 minutes stayed valid for more than 8.5 hours, so
+  no fixed age shorter than that applies. fertemr keeps no password, so a
+  pull usually starts with a sign-in. When the portal has ended a session,
+  every command is exit 3 naming it.
+- **`auth status --check` is a keepalive.** It sends one `User/GetUserPrefs`,
+  which the portal counts as use, and prints `auth-status/v1`
+  (`logged_in`, `session_valid`). medrec's refresh calls it to keep a
+  session alive between imports, so it stays a single pure read and its
+  output keeps that schema.
 - **Terms.** A sign-in answering `AcceptedLatestTOS: false` means the portal
   wants new terms accepted in its app. fertemr says so and never accepts them.

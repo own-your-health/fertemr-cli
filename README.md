@@ -65,12 +65,13 @@ else from you.
 
 ## How long a sign-in lasts
 
-The portal ends a session after somewhere between 20 and 40 minutes idle
-(`docs/api.md`). fertemr keeps no password to renew it, so a pull usually
+The portal ends a session after 25 to 30 minutes idle, and sets no fixed age
+shorter than 8.5 hours (`docs/api.md`). fertemr keeps no password to renew it, so a pull usually
 starts with a sign-in, and an export right after it. When the session has
 ended, every command that reads the portal is exit 3 and names the sign-in
 to run. `fertemr auth status --profile <NAME> --check` asks the portal
-whether it still takes the session.
+whether it still takes the session, and counts as use: run every 20 minutes,
+it keeps a session alive.
 
 ## Use
 
@@ -144,7 +145,7 @@ profile, `auth login` is exit 2 unless `--overwrite`. A later sign-in reuses
 the profile's portal and its device id, so `--portal` is needed only the
 first time.
 
-The portal ends a session on its own, after 20 to 40 minutes idle
+The portal ends a session on its own, after 25 to 30 minutes idle
 (`docs/api.md`), and fertemr keeps no password to renew it, so a pull
 usually starts with a sign-in. When the session has ended, every reading
 command is exit 3 naming the sign-in that starts a new one (`auth login
