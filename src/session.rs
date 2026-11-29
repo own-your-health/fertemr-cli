@@ -55,7 +55,7 @@ pub struct Session {
 }
 
 /// A session's vault entry: `<profile>/<org>/<patient>`, the organization
-/// being the portal's short name and the patient the household's label.
+/// being the portal's short name and the patient the user's label.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Key {
     pub profile: ProfileName,

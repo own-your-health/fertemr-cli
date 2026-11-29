@@ -2,8 +2,8 @@
 
 `fertemr` is a read-only CLI for patient portals on the FERT fertility EMR
 (`portal-<clinic>.fertemr.com`). It signs in as the patient, reads the API
-the portal's own web app calls, and emits FHIR for the household's
-medical-records system (`records-stream/v1`, `medrec import --from
+the portal's own web app calls, and emits FHIR for medrec, a
+personal medical-records system (`records-stream/v1`, `medrec import --from
 fertemr`). It conforms to piekstra-cli/1 and the `health-records/v1` and
 `documents/v1` profiles, on the `pk-cli-*` crates from
 [cli-common](https://github.com/piekstra/cli-common) and `pk-med-records`
@@ -27,10 +27,10 @@ owns the records stream, the export file and the profile's DTOs. Every
 
 ## Medical data rules
 
-These come from the household's plan and are not negotiable.
+These are the project's rules and are not negotiable.
 
 - The repository carries no personal data, in code, fixtures, docs, commits,
-  pull requests or issues: no names, clinics the household uses, ids or real
+  pull requests or issues: no names, clinics a user goes to, ids or real
   answers. Fixtures are synthetic (`tests/fixtures/README.md`);
   `tests/no_personal_data.rs` scans every tracked file and checks every
   identity field in the fixtures against its dummy value.
@@ -45,7 +45,7 @@ These come from the household's plan and are not negotiable.
   machine, `http://`, may write a file); real records go straight into
   medrec through a pipe.
 - No FHIR, SMART or DICOM libraries, no aggregators, no one else's
-  integration. The household's own crates (cli-common, medical-common) are
+  integration. The project's own crates (cli-common, medical-common) are
   not third party. General-purpose crates are fine.
 - Read-only. fertemr sends only the portal's reads (`portal::READS`); a
   write would need SPEC §1.3's confirmation gate and a change to this

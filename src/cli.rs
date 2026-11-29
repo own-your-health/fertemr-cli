@@ -112,7 +112,7 @@ pub struct LoginCmd {
     /// profile's first sign-in; later ones reuse the profile's.
     #[arg(long, value_name = "PORTAL")]
     pub portal: Option<String>,
-    /// The household's own name for the patient (`adult1`), kept in local
+    /// Your own name for the patient (`adult1`), kept in local
     /// config only. Defaults to the profile's name.
     #[arg(long, value_name = "WHO")]
     pub label: Option<String>,
