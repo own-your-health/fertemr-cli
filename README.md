@@ -79,7 +79,7 @@ One profile per portal account:
 ```sh
 fertemr profiles add me
 fertemr orgs show someclinic                    # the clinic's public config.json; no sign-in
-fertemr auth login --profile me --portal someclinic --op-item "op://Private/Clinic portal"
+fertemr auth login --profile me --portal someclinic --op-item "op://VAULT/ITEM"
 fertemr auth status --profile me --check    # one read: does the portal still accept the session?
 fertemr patients list --profile me
 fertemr documents list --profile me

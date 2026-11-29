@@ -35,7 +35,7 @@ pub struct LoginSettings {
     /// The clinic's name, from the portal's config.json.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clinic: Option<String>,
-    /// The household's label for the patient.
+    /// The user's own label for the patient.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
 }
@@ -52,7 +52,7 @@ impl LoginSettings {
     }
 }
 
-/// A label names a person in this household (`adult1`), never read from a
+/// A label names a person in the user's own words (`adult1`), never read from a
 /// record: short, printable, no spaces.
 pub fn check_label(label: &str) -> Result<(), CliError> {
     let ok =
