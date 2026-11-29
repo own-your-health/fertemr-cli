@@ -119,7 +119,7 @@ it is exit 2).
 | `api` | `api-response/v1`: the envelope's data, as the portal answers it |
 | `auth login` / `status` / `logout` / `reset` | `auth-login/v1` / `auth-status/v1` / `auth-logout/v1` / `auth-reset/v1` |
 | `profiles list` / `add` / `remove` | `profile-list/v1` / `profile-add/v1` / `profile-remove/v1` |
-| `info` | `cli-info/v1`: profiles `health-records/v1` and `documents/v1`, capability `login-profiles` |
+| `info` | `cli-info/v1`: profiles `health-records/v1` and `documents/v1`, capabilities `login-profiles` and `auth-status-check` |
 
 Exit codes: 0 ok, 2 usage, 3 not signed in or the portal ended the session,
 4 not found (a portal with no `config.json`, a document id the portal does

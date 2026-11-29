@@ -98,7 +98,12 @@ fn info_names_the_profiles_and_the_login() {
     assert_eq!(v["schema"], "cli-info/v1");
     assert_eq!(v["name"], "fertemr");
     let text = v.to_string();
-    for want in ["health-records/v1", "documents/v1", "login-profiles"] {
+    for want in [
+        "health-records/v1",
+        "documents/v1",
+        "login-profiles",
+        "auth-status-check",
+    ] {
         assert!(text.contains(want), "{want}: {text}");
     }
     assert!(!text.contains("records-files"), "fertemr reads no record files");
