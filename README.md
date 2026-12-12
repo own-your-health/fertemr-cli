@@ -130,14 +130,15 @@ it is exit 2).
 | `profiles leftovers` / `--remove` | `profile-leftovers/v1` / `profile-leftover-removed/v1` |
 | `info` | `cli-info/v1`: profiles `health-records/v1` and `documents/v1`, capabilities `login-profiles` and `auth-status-check` |
 
-Exit codes: 0 ok, 1 other errors (a denied keychain read among them), 2 usage,
-3 not signed in, the portal ended the session, or the keychain refused or did
-not answer,
-4 not found (a portal with no `config.json`, a document id the portal does
-not list), 5 the portal's answer could not be read or it failed, or the keychain
-is out of reach, 6 a
-destructive command (`auth reset`, `profiles remove`, `profiles leftovers --remove`) without a terminal to
-ask on and without `--force`.
+| Exit code | When |
+| --- | --- |
+| 0 | ok |
+| 1 | other errors. From the keychain: the vault's key is lost (`fertemr auth reset`), a stored session does not read (`fertemr auth logout`), or the read failed with a general keychain error, which a click on Deny can be |
+| 2 | usage |
+| 3 | not signed in, or the portal ended the session: sign in again. Or the keychain said that it refused the read, or nobody answered its dialog: the session is kept, so run the same command again and allow it |
+| 4 | not found: a portal with no `config.json`, a document id the portal does not list |
+| 5 | the portal failed or its answer could not be read; the keychain is out of reach; or another fertemr held the session lock for too long. After that last one, `auth logout` and `profiles remove` have deleted the session and signed it out: run the same command again to finish |
+| 6 | a destructive command (`auth reset`, `profiles remove`, `profiles leftovers --remove`) without a terminal to ask on and without `--force` |
 
 ## Signing in
 

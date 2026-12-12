@@ -270,8 +270,7 @@ impl SessionStore {
     }
 
     /// Remove every session and the vault's key, for every `--config`
-    /// (`auth reset`).
-    /// How many entries were removed. Through the lock, as every removal is,
+    /// (`auth reset`), and say how many entries went. Through the lock, as every removal is,
     /// so a sign-in that is finishing cannot put its session back.
     pub fn clear(&self) -> Result<usize, CliError> {
         self.lock.forget(|| self.vault.clear())

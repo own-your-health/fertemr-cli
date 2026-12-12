@@ -34,12 +34,15 @@ Report a vulnerability privately through GitHub's "Report a vulnerability"
 - `auth logout --profile <NAME>` signs the profile's session out at the portal
   (a portal that cannot be reached, or that answers an error other than an
   ended session, is a warning), then removes it, then its Chrome profile. One
-  that another fertemr stored meanwhile is removed and signed out too.
-  Interrupted, it can be run again. With Chrome open on the profile the session is gone and the
-  Chrome profile stays, and the command is an error.
+  that another fertemr stored meanwhile is removed first and signed out after.
+  Interrupted, the command can be run again for the session that was stored
+  when it started. One stored meanwhile may by then be removed and not signed
+  out: the portal ends it after 25 to 30 minutes idle. With Chrome open on the
+  profile the session is gone and the Chrome profile stays, and the command is
+  an error.
 - `profiles remove <NAME>` removes the Chrome profile first, then does with the
-  session as `auth logout` does, then removes the profile from the config. With Chrome open on it, it refuses and removes
-  nothing. `profiles leftovers` lists what is kept under a storage name that
+  session as `auth logout` does, then removes the profile from the config. With
+  Chrome open on it, it refuses and removes nothing. `profiles leftovers` lists what is kept under a storage name that
   no profile in the config has, and `--remove` signs it out and deletes it
   after asking.
 - A keychain dialog that is denied or not answered, or a keychain out of

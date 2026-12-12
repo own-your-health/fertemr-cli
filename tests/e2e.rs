@@ -976,7 +976,8 @@ fn a_sign_out_takes_a_session_stored_while_it_waits() {
 
 /// A sign-in that finishes while a sign-out, or a removal, signs the one before
 /// out: it is taken with the lock held and signed out too. The first is still
-/// stored then, so an interrupted command can be run again.
+/// stored then, and its profile configured, so an interrupted command can be
+/// run again.
 #[test]
 fn a_session_stored_during_a_sign_out_is_signed_out_too() {
     for command in [
@@ -985,11 +986,14 @@ fn a_session_stored_during_a_sign_out_is_signed_out_too() {
     ] {
         let h = H::new(Scenario::default());
         h.signed_in("adult1");
-        let portal = h.stub.origin();
-        // Without --overwrite a stored session refuses a sign-in.
-        let refused = h.meanwhile(&login("adult1", &portal));
+        let (tell, kept) = mpsc::channel();
+        let (store, key, config) = (h.store(), h.key("adult1"), h.config_store());
+        h.stub.meanwhile(move || {
+            let configured = config.load::<Config>().unwrap().profiles.contains(&name("adult1"));
+            let _ = tell.send((store.contains(&key).unwrap(), configured));
+        });
         assert_eq!(h.run(command), 0);
-        assert_eq!(refused.try_recv(), Ok(2), "still stored: {command:?}");
+        assert_eq!(kept.try_recv(), Ok((true, true)), "{command:?}");
         // The harness holds a lock that the next one takes.
         drop(h);
 
@@ -1001,6 +1005,8 @@ fn a_session_stored_during_a_sign_out_is_signed_out_too() {
         assert_eq!(h.run(command), 0);
         assert_eq!(sign_in.try_recv(), Ok(0), "{command:?}");
         assert!(h.entries().is_empty(), "{command:?}");
+        // Each has an id of its own, so each is a sign-out of its own.
+        assert_eq!((h.stub.sign_ins(), h.count(LOGOUT)), (2, 2), "{command:?}");
         assert!(!h.stub.holds_session(), "{command:?}");
     }
 }

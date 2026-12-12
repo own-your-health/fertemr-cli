@@ -655,15 +655,26 @@ fn forget_login(
         return Err(CliError::Other("the stored session was not deleted".into()));
     }
     let browser = match env.hermetic {
-        true => None,
-        false => Some(forget_browser(env, profile.storage())?),
+        true => Ok(None),
+        false => forget_browser(env, profile.storage()).map(Some),
     };
-    gone?;
+    let browser = settled(gone, browser)?;
     Ok(LoggedOut {
         session_removed: removal.any.get(),
         signed_out_at_portal: told,
         browser_profile_removed: browser,
     })
+}
+
+/// How a sign-out went whose session is deleted: the removal's error comes
+/// first, since it says that the command must be run again, and the browser
+/// profile's is then a warning.
+fn settled<T>(gone: Result<bool, CliError>, browser: Result<T, BrowserError>) -> Result<T, CliError> {
+    if let (Err(_), Err(e)) = (&gone, &browser) {
+        eprintln!("warning: {e}");
+    }
+    gone?;
+    Ok(browser?)
 }
 
 /// The kept browser profile, which a hermetic run leaves alone.
@@ -819,6 +830,21 @@ mod tests {
             ..LoginAnswer::default()
         };
         assert_eq!(with_patient(named).unwrap().pt_id, Some(303));
+    }
+
+    /// Both can fail: the refresh lock was not had in time, and a Chrome is
+    /// open on the browser profile. The error is the lock's.
+    #[test]
+    fn a_browser_error_does_not_replace_the_removals() {
+        let lock = || Err(CliError::Upstream("the lock was not had".into()));
+        let in_use = || Err::<bool, _>(BrowserError::ProfileInUse("a Chrome has it".into()));
+        for browser in [in_use(), Ok(true)] {
+            let e = settled(lock(), browser).unwrap_err();
+            assert_eq!((e.exit_code(), e.message()), (5, "the lock was not had"));
+        }
+        let e = settled(Ok(true), in_use()).unwrap_err();
+        assert!(e.message().contains("a Chrome has it"), "{e}");
+        assert!(settled(Ok(false), Ok(true)).unwrap());
     }
 
     #[test]
