@@ -23,7 +23,7 @@ Report a vulnerability privately through GitHub's "Report a vulnerability"
   encrypted owner-only files under `~/.config/fertemr/vault/`, with one key in
   the keychain (service `piekstra.fertemr`, account `vault-key`).
 - Keeps one Chrome profile per fertemr profile for `auth login --browser`:
-  `~/Library/Application Support/piekstra.fertemr/browser-profile-<profile>`
+  `~/Library/Application Support/piekstra.fertemr/browser-profile-<storage name>`
   (under `$XDG_DATA_HOME` on Linux), owner-only (`0700`). It holds the
   portal's site storage, including its session. `--fresh-profile` signs in
   without it.
@@ -31,13 +31,27 @@ Report a vulnerability privately through GitHub's "Report a vulnerability"
   never replacing one without `--overwrite`, each checked against what its
   name says it is) and `records export -o` (a stub portal on this machine
   only).
-- `auth logout --profile <NAME>` signs out at the portal, then removes the
-  profile's session and its Chrome profile (a portal that cannot be reached,
-  or that answers an error other than an ended session, is a warning; the
-  session is removed anyway). `profiles remove <NAME>`
-  removes the session, the Chrome profile and the profile without contacting
-  the portal, and `auth reset` every session and the vault key; the portal
-  ends those sessions on its own.
+- `auth logout --profile <NAME>` removes the profile's session, then signs it
+  out at the portal and removes its Chrome profile (a portal that cannot be
+  reached, or that answers an error other than an ended session, is a
+  warning). With Chrome open on the profile the session is gone and the
+  Chrome profile stays, and the command is an error.
+- `profiles remove <NAME>` removes the Chrome profile first, then the session,
+  then the profile from the config, and then signs the session out at the
+  portal in the same way. With Chrome open on it, it refuses and removes
+  nothing. `profiles leftovers` lists what is kept under a storage name that
+  no profile in the config has, and `--remove` signs it out and deletes it
+  after asking.
+- A keychain dialog that is denied or not answered, or a keychain out of
+  reach, stops each of these with nothing signed out. Only with the vault's
+  key lost, or an entry damaged, do `auth logout` and `profiles remove` go on
+  without the portal being told, and say so. With the key lost, `profiles
+  leftovers` stops with an error; `auth reset` is the way out.
+- `auth reset` removes every session and the vault key, for every `--config`,
+  since all of them share the vault. It does not contact the portals, which
+  end those sessions on their own after 25 to 30 minutes idle.
+- Every command that uses a sign-in must name its profile with `--profile`.
+  No variable, setting or default stands in for it.
 - The config file holds the profile names and each one's portal, clinic name
   and label.
 

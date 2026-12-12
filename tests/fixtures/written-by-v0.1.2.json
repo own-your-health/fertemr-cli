@@ -1,0 +1,22 @@
+{
+  "config": {
+    "profiles": {
+      "adult1": {
+        "portal": "https://portal-someclinic.fertemr.com",
+        "clinic": "Example Fertility Clinic",
+        "label": "kid1"
+      },
+      "adult2": {
+        "portal": "https://portal-someclinic.fertemr.com",
+        "clinic": "Example Fertility Clinic",
+        "label": "adult2"
+      }
+    }
+  },
+  "synthetic": "Written by fertemr v0.1.2's own code (SessionStore::put, ConfigStore::save) with dummy values. vault_key is the keychain item, made for this file.",
+  "vault_key": "{\"format\":1,\"key\":\"abababababababababababababababababababababababababababababababab\"}",
+  "vault": {
+    "515c9c0fdbeab1ece9ff5b6cc35a756215ceba3cb04aa5bb2108c4043cfe2b7f.pkv": "UEtWMbmin3CK3IAx8Xow085OmIjw3ISCfAhOoLtd7yVc24hitEhrv79Ms7aKD5NcG64B+D0pb5HbminVVm1B5oEqnbJeCgfdvbWnCOaSM2bbtdbwgt/05KpeWTLoWt+u+lSTiqyVOSAZ7uE7qoDrS3zsOLVVwmvOCcEj1Z1hUGiXCZ7Pgo1w9apjdPKW7pwaOwmZ6K4cq7EwBU230GZTHhNWuQSfSo60I0Z0z2jt+aYa9z1YES7N0XTiY4/qXvacuawPKkROhIIcUHEqfPV5hauZ/5MCKJQE6Y0FM/GtoMzizSB/4bgl+jTzJZJSWA8hyuPxBOoW3DWyAdhmgViooK+XXg2DLksa4rro+5dn+eZQ/4kOVXFQqqAHS+AN3qqYCqiq5VmdUUQ6q2fmF+OZX6Ugk6T59HVC1LV/tfvxAGuKtKMc/h2Rsb+X19sFmLGQ4I8yNZkl03N013C5Sydrs8oY8dD7nhyEspH/AlTTqzbIvAPEUxm/l4LDfgFO6L3zWQVHETiWsQzQBdpP8gJw+FulJsAu5bH/bujpA4KZI6tbIlROb/z0WBWMn4Z8J6P0Yw==",
+    "c7015e884df671627c2563c3af9a1d994d1b4e0bed42c5f033c07fdb06d541b5.pkv": "UEtWMRaGpC45yb1a1VrGxsGHel/5R1j1rZK/zdvMabf3ojjRJcXtH6mBa5U4Jw9zG+YMvhbA+XOlX4CoC+WAydyyc0ih3HPqFwsiSDGLUMvUl/+wZcGgHXCtkJQTe9fMDfCvx8Gw2dF+ipaCjh1YPvZhv0af9Rfgvt9zx3vNDjZhfGIqInrenB2TJSGozgTeChXfkDLS8c0HUTCv9fsq/x9uWOppOD33dhVj0jolU96JfaMa1yedbzv45A9h+NgI7K1VrJSQgg1Wk8fd2DUAYZsW7fnX2Y07tj+J9kd9HiHHVsfEKQPVPBkxACNYnqrPzKjFx9ifzE2+VidMMxPv4yHhJ+g3GQ4A7nHjgC1kXotwvQNsc5CaxU3UK3Pkx4HBCoaDUlrNRNx/7Ex70T48smHKjpVbPRw1AR0yDm/AW355eqNgClRo6Il4ZPyW+r3LRV98yGEPM5gyFSaFbqRfAu+f7Rlnwl7SL/nUAEht1HTKCT7ifsEV41GpN3xQx5+vkI60RbRUi3pJ53iJbPjAdMJzvd8hBXezSGHCbt9V8Us2XyCh65qpESywZ9b0GCO76Z/f"
+  }
+}
