@@ -164,15 +164,7 @@ pub fn login(
         patient: label.clone(),
     };
     let store = (env.sessions)()?;
-    if let Some(kept) = stored.key(signed_in) {
-        if kept.patient != label && store.contains(&kept)? {
-            return Err(CliError::Usage(format!(
-                "profile `{profile}` keeps its sign-in as `{}`; `{BIN} auth logout --profile {profile}` first to \
-                 change the label",
-                kept.patient
-            )));
-        }
-    }
+    one_entry(&store, stored, signed_in, &key)?;
     // Before anything is read or sent, so no sign-in is spent on a session
     // that would not be stored.
     let previous = match store.get(&key) {
@@ -206,6 +198,7 @@ pub fn login(
     let keep = |SignedIn { device, answer }: SignedIn| -> Result<LoginAnswer, CliError> {
         config.update(|cfg: &mut Config| {
             let name = cfg.profiles.holder(signed_in)?;
+            one_entry(&store, &cfg.profiles.settings(&name)?, signed_in, &key)?;
             cfg.profiles.set_settings(
                 &name,
                 &LoginSettings {
@@ -277,6 +270,31 @@ pub fn login(
     }
     if json {
         output::json(&AuthLogin::stored(true).to_json());
+    }
+    Ok(())
+}
+
+/// Refuses a sign-in stored as `key` when `now`, the profile's settings, name
+/// another portal, or another label that has a session: that entry would stay
+/// in the vault with nothing naming it.
+fn one_entry(store: &SessionStore, now: &LoginSettings, profile: &StoredProfile, key: &Key) -> Result<(), CliError> {
+    let Some(kept) = now.key(profile).filter(|kept| kept != key) else {
+        return Ok(());
+    };
+    let name = profile.name();
+    if kept.org != key.org {
+        return Err(CliError::Usage(format!(
+            "profile `{name}` signs in to {}; a login at another portal is another profile (`{BIN} profiles add \
+             <NAME>`)",
+            now.portal.as_deref().unwrap_or_default()
+        )));
+    }
+    if store.contains(&kept)? {
+        return Err(CliError::Usage(format!(
+            "profile `{name}` keeps its sign-in as `{}`; `{BIN} auth logout --profile {name}` first to change the \
+             label",
+            kept.patient
+        )));
     }
     Ok(())
 }

@@ -236,7 +236,9 @@ fn serve(stream: TcpStream, port: u16, state: &Mutex<State>, scenario: &Scenario
         s.session = Some((device, SESSION.into()));
         s.sign_ins += 1;
         s.reads = 0;
-        if let Some(change) = s.meanwhile.take() {
+        let meanwhile = s.meanwhile.take();
+        drop(s);
+        if let Some(change) = meanwhile {
             change();
         }
         return respond(&stream, 200, json, fixture("login-ok.json").as_bytes());

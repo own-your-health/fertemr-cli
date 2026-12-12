@@ -62,7 +62,7 @@ pub struct Session {
 /// organization being the portal's short name and the patient the user's
 /// label. Both are in the profile's settings, so the entry is found without
 /// listing the vault, which would need its key.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Key {
     pub profile: StoredProfile,
     pub org: String,

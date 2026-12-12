@@ -90,22 +90,7 @@ impl H {
 
     /// One command's exit code.
     fn run(&self, args: &[&str]) -> i32 {
-        let config = self.config().display().to_string();
-        let mut full = vec!["fertemr", "-q", "--config", &config];
-        full.extend_from_slice(args);
-        let cli = Cli::try_parse_from(&full).unwrap_or_else(|e| panic!("{full:?}: {e}"));
-        let vault_dir = self.dir.join("vault");
-        let keys = self.keys.clone();
-        let open = move || Ok(SessionStore::with_vault(Vault::new(keys.clone(), &vault_dir)));
-        let env = Env {
-            sessions: &open,
-            hermetic: true,
-            lock_dir: Some(self.dir.clone()),
-        };
-        match app::run(&cli, &env) {
-            Ok(code) => code,
-            Err(e) => e.exit_code(),
-        }
+        run_in(&self.dir, &self.keys, args)
     }
 
     fn store(&self) -> SessionStore {
@@ -172,6 +157,26 @@ impl H {
             .into_iter()
             .filter(|l| !READS.contains(&l.as_str()))
             .collect()
+    }
+}
+
+/// One command's exit code, with everything under `dir`.
+fn run_in(dir: &Path, keys: &Arc<MemoryKeys>, args: &[&str]) -> i32 {
+    let config = dir.join("config.json").display().to_string();
+    let mut full = vec!["fertemr", "-q", "--config", &config];
+    full.extend_from_slice(args);
+    let cli = Cli::try_parse_from(&full).unwrap_or_else(|e| panic!("{full:?}: {e}"));
+    let vault_dir = dir.join("vault");
+    let keys = keys.clone();
+    let open = move || Ok(SessionStore::with_vault(Vault::new(keys.clone(), &vault_dir)));
+    let env = Env {
+        sessions: &open,
+        hermetic: true,
+        lock_dir: Some(dir.to_path_buf()),
+    };
+    match app::run(&cli, &env) {
+        Ok(code) => code,
+        Err(e) => e.exit_code(),
     }
 }
 
@@ -835,6 +840,29 @@ fn a_sign_in_stores_only_for_the_profile_it_started_for() {
     assert_eq!(h.run(&login("adult1", &portal)), 0);
     assert_eq!(h.settings("home").portal, Some(portal.clone()));
     assert_eq!(h.run(&["patients", "list", "--profile", "home"]), 0);
+}
+
+/// Two sign-ins of one profile that overlap, under different labels: the
+/// first to finish is kept and the other refused, so the settings name every
+/// entry and a removal leaves none.
+#[test]
+fn overlapping_sign_ins_leave_one_entry() {
+    let h = H::new(Scenario::default());
+    let portal = h.stub.origin();
+    assert_eq!(h.run(&["profiles", "add", "adult1"]), 0);
+    let (dir, keys, address) = (h.dir.clone(), h.keys.clone(), portal.clone());
+    h.stub.meanwhile(move || {
+        let other = [&login("adult1", &address)[..], &["--label", "kid2"]].concat();
+        assert_eq!(run_in(&dir, &keys, &other), 0);
+    });
+    let first = [&login("adult1", &portal)[..], &["--label", "kid1"]].concat();
+    assert_eq!(h.run(&first), 2);
+    assert_eq!(h.stub.sign_ins(), 2);
+    assert_eq!(h.entries().len(), 1);
+    assert_eq!(h.settings("adult1").label.as_deref(), Some("kid2"));
+    assert_eq!(h.run(&["patients", "list", "--profile", "adult1"]), 0);
+    assert_eq!(h.run(&["auth", "logout", "--profile", "adult1"]), 0);
+    assert!(h.entries().is_empty());
 }
 
 /// `profiles remove` and `auth logout` find the session by the profile's

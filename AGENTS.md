@@ -71,7 +71,10 @@ entry under `~/.config/fertemr/vault/`). It holds the device id the sign-in
 sent; the portal binds the session to it, and later sign-ins of the profile
 reuse it. Its name comes from the profile's settings (portal and label), so
 a sign-in saves those before the session, and `auth logout` and `profiles
-remove` delete it without the vault's key. Every write and removal of a
+remove` delete it without the vault's key. A profile has one session at
+most: a sign-in that would give it one under another portal or label is
+refused, before it starts and again under the lock, since another sign-in of
+the profile may have finished meanwhile. Every write and removal of a
 session goes through `SessionStore::lock`; the lock is not re-entrant.
 
 ## The portal
