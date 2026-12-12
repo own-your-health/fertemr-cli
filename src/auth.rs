@@ -166,13 +166,14 @@ pub fn login(
     };
     let store = (env.sessions)()?;
     one_entry(&store, stored, signed_in, &key)?;
+    // Without the key nothing can be stored, for a profile that has no session
+    // yet either.
+    store.check_key()?;
     // Before anything is read or sent, so no sign-in is spent on a session
     // that would not be stored.
     let previous = match store.held(&key)? {
         Held::Nothing => None,
         Held::Session(session) => Some(session),
-        // Nothing can be stored either until `auth reset`.
-        Held::Lost(e) if e.reason() == Some(KEY_UNUSABLE) => return Err(e),
         Held::Lost(_) => None,
     };
     if previous.is_some() && !cmd.overwrite {
@@ -540,21 +541,47 @@ pub fn logout(
     Ok(())
 }
 
-/// What a removal took out of the vault, to end at the portal once the
-/// refresh lock is released.
+/// A removal of a profile's session, signed out at the portal with nothing left
+/// live.
+///
+/// The one read first is signed out while it is still stored, so a removal that
+/// is interrupted can be run again ([`end_first`](Self::end_first)). What the
+/// vault has once the refresh lock is held is taken ([`take`](Self::take)):
+/// another sign-in may have finished since. That one is signed out once the
+/// lock is released ([`end_taken`](Self::end_taken)).
 #[derive(Default)]
-struct Taken {
-    sessions: RefCell<Vec<Session>>,
+struct Removal {
+    taken: RefCell<Vec<Session>>,
+    /// The session ids signed out: each goes once.
+    ended: RefCell<Vec<Secret>>,
+    /// Whether the portal was told of all; `None` with none to end.
+    told: Cell<Option<bool>>,
     /// An entry went that can never be read.
     lost: Cell<bool>,
     any: Cell<bool>,
+    /// A delete went through, whether or not there was anything.
+    deleted: Cell<bool>,
 }
 
-impl Taken {
-    /// Delete the profile's session and keep it here, with the lock held. It
-    /// is the one the profile has now, not one read before: another sign-in
-    /// may have finished since. Runs twice when another process held the
-    /// lock, and then takes what that one stored too.
+impl Removal {
+    fn end(&self, s: &Session) {
+        let mut ended = self.ended.borrow_mut();
+        if ended.iter().any(|id| id.expose() == s.session_id.expose()) {
+            return;
+        }
+        ended.push(Secret::new(s.session_id.expose()));
+        let ok = end_at_portal(s);
+        self.told.set(Some(self.told.get().unwrap_or(true) && ok));
+    }
+
+    fn end_first(&self, held: &Held) {
+        if let Held::Session(s) = held {
+            self.end(s);
+        }
+    }
+
+    /// Delete the profile's session, with the lock held. Runs twice when
+    /// another process held the lock, and then takes what that one stored too.
     fn take(&self, store: &SessionStore, profile: &StoredProfile, config: &ConfigStore) -> Result<bool, CliError> {
         let profiles = configured(config)?;
         let settings = match profiles.holder(profile) {
@@ -563,35 +590,32 @@ impl Taken {
             Err(_) => LoginSettings::default(),
         };
         let Some(key) = settings.key(profile) else {
+            self.deleted.set(true);
             return Ok(false);
         };
         let held = store.held(&key)?;
         let gone = store.delete(&key)?;
         match held {
             Held::Nothing => {}
-            Held::Session(session) => self.sessions.borrow_mut().push(*session),
+            Held::Session(session) => self.taken.borrow_mut().push(*session),
             Held::Lost(e) => {
                 eprintln!("warning: the portal was not told: {}", e.message());
                 self.lost.set(true);
             }
         }
+        self.deleted.set(true);
         self.any.set(self.any.get() || gone);
         Ok(gone)
     }
 
-    /// Sign out each session at the portal, best effort. Whether the portal
-    /// was told of all; `None` with none to end.
-    fn end(&self) -> Option<bool> {
-        let ended = self
-            .sessions
-            .take()
-            .iter()
-            .map(end_at_portal)
-            .fold(None, |all, ok| Some(all.unwrap_or(true) && ok));
-        if self.lost.get() {
-            Some(false)
-        } else {
-            ended
+    /// Whether the portal was told of every session that went.
+    fn end_taken(&self) -> Option<bool> {
+        for s in self.taken.take().iter().rev() {
+            self.end(s);
+        }
+        match self.lost.get() {
+            true => Some(false),
+            false => self.told.get(),
         }
     }
 }
@@ -606,11 +630,10 @@ fn end_at_portal(s: &Session) -> bool {
     ended.is_ok()
 }
 
-/// What a login keeps, removed: the session, which is then ended at the
-/// portal (a failure to reach it, or to read the session, does not stop the
-/// removal), then the browser profile, which a hermetic run
-/// ([`Env::hermetic`]) leaves alone. The session is read once before, so that
-/// a keychain dialog is not waited for with the lock held.
+/// What a login keeps, removed: the session, signed out at the portal (a
+/// failure to reach it, or to read the session, does not stop the removal),
+/// then the browser profile, which a hermetic run ([`Env::hermetic`]) leaves
+/// alone.
 fn forget_login(
     profile: &StoredProfile,
     settings: &LoginSettings,
@@ -618,23 +641,40 @@ fn forget_login(
     env: &Env,
 ) -> Result<LoggedOut, CliError> {
     let store = (env.sessions)()?;
+    let removal = Removal::default();
     if let Some(key) = settings.key(profile) {
-        store.held(&key)?;
+        removal.end_first(&store.held(&key)?);
     }
-    let taken = Taken::default();
-    let gone = store.lock.forget(|| taken.take(&store, profile, config));
-    // Whatever was taken is ended, also when the removal then failed.
-    let told = taken.end();
-    gone?;
+    let gone = store.lock.forget(|| removal.take(&store, profile, config));
+    // Whatever was taken is signed out, also when the removal then failed. It
+    // can have gone with only the lock not had: then the browser profile goes
+    // too, before the error says to run the command again.
+    let told = removal.end_taken();
+    if !removal.deleted.get() {
+        gone?;
+        return Err(CliError::Other("the stored session was not deleted".into()));
+    }
     let browser = match env.hermetic {
-        true => None,
-        false => Some(forget_browser(env, profile.storage())?),
+        true => Ok(None),
+        false => forget_browser(env, profile.storage()).map(Some),
     };
+    let browser = settled(gone, browser)?;
     Ok(LoggedOut {
-        session_removed: taken.any.get(),
+        session_removed: removal.any.get(),
         signed_out_at_portal: told,
         browser_profile_removed: browser,
     })
+}
+
+/// How a sign-out went whose session is deleted: the removal's error comes
+/// first, since it says that the command must be run again, and the browser
+/// profile's is then a warning.
+fn settled<T>(gone: Result<bool, CliError>, browser: Result<T, BrowserError>) -> Result<T, CliError> {
+    if let (Err(_), Err(e)) = (&gone, &browser) {
+        eprintln!("warning: {e}");
+    }
+    gone?;
+    Ok(browser?)
 }
 
 /// The kept browser profile, which a hermetic run leaves alone.
@@ -647,11 +687,11 @@ fn forget_browser(env: &Env, storage: &StorageName) -> Result<bool, BrowserError
 
 // -------------------------------------------------------------- profiles
 
-/// `profiles remove`: the browser profile, the session and the config entry,
-/// in that order; the session is then ended at the portal, as `auth logout`
-/// does. It is read once before anything goes, so a keychain that refuses or
-/// does not answer leaves the profile whole; with the key lost it goes
-/// without the portal being told.
+/// `profiles remove`: the browser profile, the session, signed out at the portal
+/// as `auth logout` does, and the config entry, in that order. The session is
+/// read before anything goes, so a keychain that refuses or does not answer
+/// leaves the profile whole, and so does a Chrome open on the browser profile.
+/// With the key lost the session goes without the portal being told.
 pub fn remove_login(
     gone: &StoredProfile,
     config: &ConfigStore,
@@ -661,13 +701,15 @@ pub fn remove_login(
     let store = (env.sessions)()?;
     let profiles = configured(config)?;
     let settings: LoginSettings = profiles.settings(&profiles.holder(gone)?)?;
-    if let Some(key) = settings.key(gone) {
-        store.held(&key)?;
+    let held = settings.key(gone).map(|key| store.held(&key)).transpose()?;
+    forget_browser(env, gone.storage())?;
+    let removal = Removal::default();
+    if let Some(held) = &held {
+        removal.end_first(held);
     }
-    let taken = Taken::default();
-    let take = || taken.take(&store, gone, config);
+    let take = || removal.take(&store, gone, config);
     let removed = remove_with_browser(&store.lock, gone, |s| forget_browser(env, s), take, drop_entry);
-    taken.end();
+    removal.end_taken();
     removed.map(drop)
 }
 
@@ -788,6 +830,21 @@ mod tests {
             ..LoginAnswer::default()
         };
         assert_eq!(with_patient(named).unwrap().pt_id, Some(303));
+    }
+
+    /// Both can fail: the refresh lock was not had in time, and a Chrome is
+    /// open on the browser profile. The error is the lock's.
+    #[test]
+    fn a_browser_error_does_not_replace_the_removals() {
+        let lock = || Err(CliError::Upstream("the lock was not had".into()));
+        let in_use = || Err::<bool, _>(BrowserError::ProfileInUse("a Chrome has it".into()));
+        for browser in [in_use(), Ok(true)] {
+            let e = settled(lock(), browser).unwrap_err();
+            assert_eq!((e.exit_code(), e.message()), (5, "the lock was not had"));
+        }
+        let e = settled(Ok(true), in_use()).unwrap_err();
+        assert!(e.message().contains("a Chrome has it"), "{e}");
+        assert!(settled(Ok(false), Ok(true)).unwrap());
     }
 
     #[test]

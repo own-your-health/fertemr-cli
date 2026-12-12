@@ -19,7 +19,11 @@ use serde_json::Value;
 
 pub const USER: &str = "user@example.com";
 pub const PASSWORD: &str = "right-password";
-pub const SESSION: &str = "dummy-session-0001";
+
+/// The session id of the `n`th sign-in; the first is the fixtures'.
+pub fn session_id(n: usize) -> String {
+    format!("dummy-session-{n:04}")
+}
 
 /// A PDF small enough to read, whole enough to pass `verify_pdf`.
 pub fn pdf(label: &str) -> Vec<u8> {
@@ -234,15 +238,17 @@ fn serve(stream: TcpStream, port: u16, state: &Mutex<State>, scenario: &Scenario
         }
         let device = req.headers.get("duuid").cloned().unwrap_or_default();
         let mut s = state.lock().unwrap();
-        s.session = Some((device, SESSION.into()));
         s.sign_ins += 1;
+        let id = session_id(s.sign_ins);
+        s.session = Some((device, id.clone()));
         s.reads = 0;
         let meanwhile = s.meanwhile.take();
         drop(s);
         if let Some(change) = meanwhile {
             change();
         }
-        return respond(&stream, 200, json, fixture("login-ok.json").as_bytes());
+        let answer = fixture("login-ok.json").replace(&session_id(1), &id);
+        return respond(&stream, 200, json, answer.as_bytes());
     }
     // Every other call needs the session the portal holds.
     let pair = (
