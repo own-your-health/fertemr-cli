@@ -11,6 +11,7 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
@@ -23,12 +24,15 @@ use fertemr::session::{Key, SessionStore};
 use pk_cli_auth::vault::{KeyStore, MemoryKeys, Vault};
 use pk_cli_config::profile::{ProfileName, Profiles, StoredProfile, NEWER_KEY};
 use pk_cli_config::ConfigStore;
-use pk_cli_core::CliError;
+use pk_cli_core::{CliError, Reason};
 use pk_cli_secrets::Secret;
 use serde_json::Value;
 
 const SIGN_IN_VAR: &str = "FERTEMR_E2E_SIGN_IN";
 const WRONG_VAR: &str = "FERTEMR_E2E_WRONG_SIGN_IN";
+
+/// How long a command here waits for the keychain.
+const KEY_WAIT: Duration = Duration::from_millis(400);
 
 static LOCK: Mutex<()> = Mutex::new(());
 static N: AtomicUsize = AtomicUsize::new(0);
@@ -90,7 +94,7 @@ impl H {
 
     /// One command's exit code.
     fn run(&self, args: &[&str]) -> i32 {
-        run_in(&self.dir, &self.keys, args)
+        run_in(&self.dir, self.keys.clone(), args)
     }
 
     fn store(&self) -> SessionStore {
@@ -161,14 +165,17 @@ impl H {
 }
 
 /// One command's exit code, with everything under `dir`.
-fn run_in(dir: &Path, keys: &Arc<MemoryKeys>, args: &[&str]) -> i32 {
+fn run_in(dir: &Path, keys: Arc<dyn KeyStore>, args: &[&str]) -> i32 {
     let config = dir.join("config.json").display().to_string();
     let mut full = vec!["fertemr", "-q", "--config", &config];
     full.extend_from_slice(args);
     let cli = Cli::try_parse_from(&full).unwrap_or_else(|e| panic!("{full:?}: {e}"));
     let vault_dir = dir.join("vault");
-    let keys = keys.clone();
-    let open = move || Ok(SessionStore::with_vault(Vault::new(keys.clone(), &vault_dir)));
+    let open = move || {
+        Ok(SessionStore::with_vault(
+            Vault::new(keys.clone(), &vault_dir).bound_key_reads(KEY_WAIT),
+        ))
+    };
     let env = Env {
         sessions: &open,
         hermetic: true,
@@ -853,7 +860,7 @@ fn overlapping_sign_ins_leave_one_entry() {
     let (dir, keys, address) = (h.dir.clone(), h.keys.clone(), portal.clone());
     h.stub.meanwhile(move || {
         let other = [&login("adult1", &address)[..], &["--label", "kid2"]].concat();
-        assert_eq!(run_in(&dir, &keys, &other), 0);
+        assert_eq!(run_in(&dir, keys, &other), 0);
     });
     let first = [&login("adult1", &portal)[..], &["--label", "kid1"]].concat();
     assert_eq!(h.run(&first), 2);
@@ -927,4 +934,101 @@ fn a_label_changes_after_a_sign_out_only() {
     assert_eq!(h.settings("adult1").label.as_deref(), Some("kid1"));
     assert_eq!(h.run(&["profiles", "remove", "adult1", "--force"]), 0);
     assert!(h.entries().is_empty());
+}
+
+/// A keychain that holds the vault's key and does not give it: the read fails
+/// as it does when the person denies the dialog, or it hangs on a dialog that
+/// nobody answers.
+struct Refuses {
+    keys: Arc<MemoryKeys>,
+    denial: Option<fn() -> CliError>,
+}
+
+impl KeyStore for Refuses {
+    fn get(&self, account: &str) -> Result<Option<Secret>, CliError> {
+        if let Some(denial) = self.denial {
+            return Err(denial());
+        }
+        std::thread::sleep(KEY_WAIT * 3);
+        self.keys.get(account)
+    }
+    fn set(&self, account: &str, value: &Secret) -> Result<(), CliError> {
+        self.keys.set(account, value)
+    }
+    fn delete(&self, account: &str) -> Result<bool, CliError> {
+        self.keys.delete(account)
+    }
+}
+
+/// A key that is refused or out of reach is not a lost one: a sign-out stops
+/// with nothing deleted and the portal not asked, and so do a new sign-in and
+/// the removal of a leftover. `profiles remove` needs no key, and tells the portal nothing; it
+/// stops when the keychain is out of reach.
+#[test]
+fn a_keychain_that_refuses_stops_a_removal_with_nothing_changed() {
+    let h = H::new(Scenario::default());
+    for profile in ["adult1", "adult2"] {
+        h.signed_in(profile);
+    }
+    let left = h.stored("adult2").storage().to_string();
+    let gone = |c: &mut Config| Ok(c.profiles.remove(&name("adult2")));
+    assert!(h.config_store().update(gone).unwrap());
+    let portal = h.stub.origin();
+    let again = [&login("adult1", &portal)[..], &["--overwrite"]].concat();
+    let logout = vec!["auth", "logout", "--profile", "adult1"];
+    let leftover = vec!["profiles", "leftovers", "--remove", &left, "--force"];
+    let remove = vec!["profiles", "remove", "adult1", "--force"];
+    let refuses = |denial| -> Arc<dyn KeyStore> {
+        let keys = h.keys.clone();
+        Arc::new(Refuses { keys, denial })
+    };
+    // As `CredentialStore::get` says a denial, and as the library says one it
+    // can tell from other failures, whose reason is a damaged entry's too.
+    let denied = || CliError::Keychain("reading credential: the user name or passphrase is not correct".into());
+    let refused = || CliError::Auth("the keychain refused the read".into()).because(Reason::CredentialUnreadable);
+    let refusals = [
+        (1, refuses(Some(denied))),
+        (3, refuses(Some(refused))),
+        (3, refuses(None)),
+        (5, h.keys.clone()),
+    ];
+    let state = || (h.entries(), std::fs::read(h.config()).unwrap(), h.stub.log().len());
+    let before = state();
+    for (code, keys) in refusals {
+        let mut commands = vec![&again, &logout, &leftover];
+        if code == 5 {
+            h.keys.cut_off();
+            commands.push(&remove);
+        }
+        for command in commands {
+            assert_eq!(run_in(&h.dir, keys.clone(), command), code, "{command:?}");
+            assert_eq!(state(), before, "{code} {command:?}");
+        }
+    }
+    h.keys.reconnect();
+    assert_eq!(h.run(&leftover), 0);
+    assert_eq!(run_in(&h.dir, refuses(Some(denied)), &remove), 0);
+    assert!(h.entries().is_empty());
+}
+
+/// A command that cannot ask says so before it reads anything: no dialog, no
+/// request, nothing changed.
+#[test]
+fn a_run_that_cannot_ask_reads_no_key() {
+    let h = H::new(Scenario::default());
+    h.signed_in("adult1");
+    let keys: Arc<dyn KeyStore> = Arc::new(Refuses {
+        keys: h.keys.clone(),
+        denial: Some(|| panic!("the keychain was read")),
+    });
+    let before = (h.entries(), h.stub.log().len());
+    // `--json` never asks, at a terminal too.
+    for command in [
+        &["--json", "auth", "reset"][..],
+        &["--json", "profiles", "remove", "adult1"],
+        &["--json", "profiles", "leftovers", "--remove", "adult9"],
+    ] {
+        assert_eq!(run_in(&h.dir, keys.clone(), command), 6, "{command:?}");
+    }
+    assert_eq!((h.entries(), h.stub.log().len()), before);
 }

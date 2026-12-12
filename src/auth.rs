@@ -21,7 +21,7 @@ use pk_cli_config::profile::command::DropEntry;
 use pk_cli_config::profile::leftovers::{Leftover, Leftovers, LeftoversArgs};
 use pk_cli_config::profile::{Profiles, StorageName, StoredProfile};
 use pk_cli_config::ConfigStore;
-use pk_cli_core::{output, CliError, Reason};
+use pk_cli_core::{output, CliError};
 use pk_cli_secrets::{OnePassword, OpRef, Secret};
 use serde_json::{json, Value};
 
@@ -29,7 +29,7 @@ use crate::app::{configured, Config, Env};
 use crate::cli::{LoginCmd, BIN};
 use crate::model::LoginAnswer;
 use crate::portal::{self, Api, Device, PortalAddress, PortalInfo};
-use crate::session::{Key, Session, SessionStore, KEYCHAIN_SERVICE_ENV};
+use crate::session::{Held, Key, Session, SessionStore, KEYCHAIN_SERVICE_ENV};
 
 /// What a profile's config says about its login.
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
@@ -167,10 +167,12 @@ pub fn login(
     one_entry(&store, stored, signed_in, &key)?;
     // Before anything is read or sent, so no sign-in is spent on a session
     // that would not be stored.
-    let previous = match store.get(&key) {
-        Ok(found) => found,
-        Err(e) if e.reason() == Some(Reason::CredentialUnreadable) => None,
-        Err(e) => return Err(e),
+    let previous = match store.held(&key)? {
+        Held::Nothing => None,
+        Held::Session(session) => Some(session),
+        // Nothing can be stored either until `auth reset`.
+        Held::Lost(e) if e.reason() == Some(KEY_UNUSABLE) => return Err(e),
+        Held::Lost(_) => None,
     };
     if previous.is_some() && !cmd.overwrite {
         return Err(CliError::Usage(format!(
@@ -428,13 +430,14 @@ pub fn status(
     let profile = stored_profile.name();
     let (stored, session) = match settings.key(stored_profile) {
         None => (false, None),
-        Some(key) => match (env.sessions)()?.get(&key) {
-            Ok(session) => (session.is_some(), session),
-            Err(e) if e.reason() == Some(Reason::CredentialUnreadable) => {
+        Some(key) => match (env.sessions)()?.held(&key)? {
+            Held::Nothing => (false, None),
+            Held::Session(session) => (true, Some(*session)),
+            Held::Lost(e) if e.reason() == Some(KEY_UNUSABLE) => return Err(e),
+            Held::Lost(e) => {
                 eprintln!("warning: {}", e.message());
                 (true, None)
             }
-            Err(e) => return Err(e),
         },
     };
     let valid = match (&session, check) {
@@ -544,15 +547,14 @@ fn forget_login(profile: &StoredProfile, settings: &LoginSettings, env: &Env) ->
     let mut removed = false;
     if let Some(key) = settings.key(profile) {
         let store = (env.sessions)()?;
-        let session = match store.get(&key) {
-            Ok(s) => s,
-            // A lost key or a damaged entry: it can be removed, not read.
-            Err(e) if matches!(e.reason(), Some(Reason::CredentialUnreadable) | Some(KEY_UNUSABLE)) => {
+        let session = match store.held(&key)? {
+            Held::Nothing => None,
+            Held::Session(session) => Some(session),
+            Held::Lost(e) => {
                 eprintln!("warning: the portal was not told: {}", e.message());
                 told = Some(false);
                 None
             }
-            Err(e) => return Err(e),
         };
         if let Some(s) = &session {
             let ended = Api::new(&s.api_base).and_then(|api| api.sign_out(&s.device()));
@@ -615,11 +617,13 @@ pub fn leftovers(env: &Env, args: &LeftoversArgs, found: &mut Leftovers) -> Resu
     Ok(())
 }
 
-/// The browser profile first: it is the step that refuses (a Chrome still
-/// open on it), with the session then left in place.
+/// The steps that can refuse come first, with everything then left in place:
+/// the keychain, then the browser profile (a Chrome still open on it).
 pub fn remove_leftover(env: &Env, left: &Leftover) -> Result<(), CliError> {
+    let store = (env.sessions)()?;
+    store.check_key(left)?;
     forget_browser(env, &left.storage_name)?;
-    (env.sessions)()?.remove_leftover(left)
+    store.remove_leftover(left)
 }
 
 // ----------------------------------------------------------------- reset
@@ -643,8 +647,8 @@ fn reset_question(store: &SessionStore, load: impl FnOnce() -> Result<Profiles, 
         Ok(n) => format!(", {n} of them of no profile in this config"),
     };
     format!(
-        "Remove every portal session in {BIN}'s vault{others}, and the vault's key? Every --config shares the \
-         vault. Each profile signs in again after"
+        "Remove every portal session in {BIN}'s vault{others}, and the vault's key, without telling the portal? \
+         Every --config shares the vault. Each profile signs in again after"
     )
 }
 
@@ -669,7 +673,10 @@ pub fn reset(
     if json {
         output::json(&json!({ "schema": "auth-reset/v1", "sessions_removed": removed }));
     } else if !quiet {
-        eprintln!("reset: {removed} stored session(s) and the vault's key removed");
+        eprintln!(
+            "reset: {removed} stored session(s) and the vault's key removed; no portal was told, so each session \
+             stays live there until it ends by itself"
+        );
     }
     Ok(())
 }
