@@ -130,9 +130,12 @@ it is exit 2).
 | `profiles leftovers` / `--remove` | `profile-leftovers/v1` / `profile-leftover-removed/v1` |
 | `info` | `cli-info/v1`: profiles `health-records/v1` and `documents/v1`, capabilities `login-profiles` and `auth-status-check` |
 
-Exit codes: 0 ok, 2 usage, 3 not signed in or the portal ended the session,
+Exit codes: 0 ok, 1 other errors (a denied keychain read among them), 2 usage,
+3 not signed in, the portal ended the session, or the keychain refused or did
+not answer,
 4 not found (a portal with no `config.json`, a document id the portal does
-not list), 5 the portal's answer could not be read or it failed, 6 a
+not list), 5 the portal's answer could not be read or it failed, or the keychain
+is out of reach, 6 a
 destructive command (`auth reset`, `profiles remove`, `profiles leftovers --remove`) without a terminal to
 ask on and without `--force`.
 

@@ -77,9 +77,11 @@ refused, before it starts and again under the lock, since another sign-in of
 the profile may have finished meanwhile. Every write and removal of a
 session goes through `SessionStore::lock`; the lock is not re-entrant.
 
-A removal takes the session the profile has once the lock is held, not one
-read before (`auth::Taken`), and signs it out at the portal after the lock is
-released. Only `Held::Lost` may be removed unread: a keychain that refused,
+A removal signs the session it read out while that is still stored, so it can
+be run again when it is interrupted. Then it takes the session the profile has
+once the lock is held, and signs that out after, if it is another
+(`auth::Removal`). A sign-in reads the vault's key first
+(`SessionStore::check_key`), so none is spent that could not be stored. Only `Held::Lost` may be removed unread: a keychain that refused,
 did not answer or is out of reach is an error, whatever its `reason`.
 
 ## The portal

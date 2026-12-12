@@ -33,6 +33,8 @@ const WRONG_VAR: &str = "FERTEMR_E2E_WRONG_SIGN_IN";
 
 /// How long a command here waits for the keychain.
 const KEY_WAIT: Duration = Duration::from_millis(400);
+/// And for the refresh lock.
+const LOCK_WAIT: Duration = Duration::from_secs(2);
 
 static LOCK: Mutex<()> = Mutex::new(());
 static N: AtomicUsize = AtomicUsize::new(0);
@@ -95,6 +97,10 @@ impl H {
     /// One command's exit code.
     fn run(&self, args: &[&str]) -> i32 {
         run_in(&self.dir, self.keys.clone(), args)
+    }
+
+    fn outcome(&self, args: &[&str]) -> Result<i32, CliError> {
+        outcome_in(&self.dir, self.keys.clone(), args)
     }
 
     fn store(&self) -> SessionStore {
@@ -183,25 +189,29 @@ impl H {
 
 /// One command's exit code, with everything under `dir`.
 fn run_in(dir: &Path, keys: Arc<dyn KeyStore>, args: &[&str]) -> i32 {
+    outcome_in(dir, keys, args).unwrap_or_else(|e| e.exit_code())
+}
+
+fn outcome_in(dir: &Path, keys: Arc<dyn KeyStore>, args: &[&str]) -> Result<i32, CliError> {
     let config = dir.join("config.json").display().to_string();
     let mut full = vec!["fertemr", "-q", "--config", &config];
     full.extend_from_slice(args);
     let cli = Cli::try_parse_from(&full).unwrap_or_else(|e| panic!("{full:?}: {e}"));
     let vault_dir = dir.join("vault");
-    let open = move || {
-        Ok(SessionStore::with_vault(
-            Vault::new(keys.clone(), &vault_dir).bound_key_reads(KEY_WAIT),
-        ))
-    };
+    let open = move || Ok(open_in(&vault_dir, keys.clone()));
     let env = Env {
         sessions: &open,
         hermetic: true,
         lock_dir: Some(dir.to_path_buf()),
     };
-    match app::run(&cli, &env) {
-        Ok(code) => code,
-        Err(e) => e.exit_code(),
-    }
+    app::run(&cli, &env)
+}
+
+/// The sign-ins in `vault_dir`, with short waits.
+fn open_in(vault_dir: &Path, keys: Arc<dyn KeyStore>) -> SessionStore {
+    let mut store = SessionStore::with_vault(Vault::new(keys, vault_dir).bound_key_reads(KEY_WAIT));
+    store.lock = store.lock.wait_at_most(LOCK_WAIT);
+    store
 }
 
 fn name(profile: &str) -> ProfileName {
@@ -934,7 +944,8 @@ fn a_sign_out_takes_a_session_stored_while_it_waits() {
         let h = H::new(Scenario::default());
         h.signed_in("adult1");
         let (store, key) = (h.store(), h.key("adult1"));
-        let session = store.get(&key).unwrap().unwrap();
+        let mut session = store.get(&key).unwrap().unwrap();
+        session.session_id = Secret::new("dummy-second-session");
         let mut other = h.key("adult1");
         other.patient = "kid2".into();
         let code = std::thread::scope(|s| {
@@ -963,25 +974,34 @@ fn a_sign_out_takes_a_session_stored_while_it_waits() {
     }
 }
 
-/// A sign-in that finishes while a sign-out is told to the portal: the one
-/// signed out is gone, and what the portal holds is what is stored. After a
-/// removal the profile is gone, so nothing is stored.
+/// A sign-in that finishes while a sign-out, or a removal, signs the one before
+/// out: it is taken with the lock held and signed out too. The first is still
+/// stored then, so an interrupted command can be run again.
 #[test]
-fn a_sign_in_during_a_sign_out_is_not_dropped() {
-    for (command, kept) in [
-        (&["auth", "logout", "--profile", "adult1"][..], 1),
-        (&["profiles", "remove", "adult1", "--force"], 0),
+fn a_session_stored_during_a_sign_out_is_signed_out_too() {
+    for command in [
+        &["auth", "logout", "--profile", "adult1"][..],
+        &["profiles", "remove", "adult1", "--force"],
     ] {
         let h = H::new(Scenario::default());
         h.signed_in("adult1");
         let portal = h.stub.origin();
-        let sign_in = h.meanwhile(&login("adult1", &portal));
+        // Without --overwrite a stored session refuses a sign-in.
+        let refused = h.meanwhile(&login("adult1", &portal));
         assert_eq!(h.run(command), 0);
-        // A removed profile is not configured, which is exit 2.
-        let code = if kept == 1 { 0 } else { 2 };
-        assert_eq!(sign_in.try_recv(), Ok(code), "{command:?}");
-        assert_eq!(h.entries().len(), kept, "{command:?}");
-        assert_eq!(h.stub.holds_session(), kept == 1, "{command:?}");
+        assert_eq!(refused.try_recv(), Ok(2), "still stored: {command:?}");
+        // The harness holds a lock that the next one takes.
+        drop(h);
+
+        let h = H::new(Scenario::default());
+        h.signed_in("adult1");
+        let portal = h.stub.origin();
+        let again = [&login("adult1", &portal)[..], &["--overwrite"]].concat();
+        let sign_in = h.meanwhile(&again);
+        assert_eq!(h.run(command), 0);
+        assert_eq!(sign_in.try_recv(), Ok(0), "{command:?}");
+        assert!(h.entries().is_empty(), "{command:?}");
+        assert!(!h.stub.holds_session(), "{command:?}");
     }
 }
 
@@ -1041,6 +1061,9 @@ fn a_keychain_that_refuses_stops_a_removal_with_nothing_changed() {
     assert!(h.config_store().update(gone).unwrap());
     let portal = h.stub.origin();
     let again = [&login("adult1", &portal)[..], &["--overwrite"]].concat();
+    // adult3 has none, beside adult1's: it could not be stored either.
+    assert_eq!(h.run(&["profiles", "add", "adult3"]), 0);
+    let new = login("adult3", &portal);
     let logout = vec!["auth", "logout", "--profile", "adult1"];
     let leftover = vec!["profiles", "leftovers", "--remove", &left, "--force"];
     let remove = vec!["profiles", "remove", "adult1", "--force"];
@@ -1061,7 +1084,7 @@ fn a_keychain_that_refuses_stops_a_removal_with_nothing_changed() {
     let state = || (h.entries(), std::fs::read(h.config()).unwrap(), h.stub.log().len());
     let before = state();
     for (code, keys) in refusals {
-        let commands = [&again, &logout, &leftover, &remove];
+        let commands = [&again, &new, &logout, &leftover, &remove];
         if code == 5 {
             h.keys.cut_off();
         }
@@ -1097,4 +1120,56 @@ fn a_run_that_cannot_ask_reads_no_key() {
         assert_eq!(run_in(&h.dir, keys.clone(), command), 6, "{command:?}");
     }
     assert_eq!((h.entries(), h.stub.log().len()), before);
+}
+
+/// With the vault's key lost nothing can be stored: a sign-in stops before it
+/// sends anything, for a profile that has none beside another's too. Each
+/// command that needs the key names `auth reset`.
+#[test]
+fn a_lost_key_stops_a_sign_in_and_names_the_way_out() {
+    let h = H::new(Scenario::default());
+    let portal = h.stub.origin();
+    h.signed_in("adult1");
+    assert_eq!(h.run(&["profiles", "add", "adult3"]), 0);
+    h.keys.forget();
+    let before = (h.entries(), h.stub.log().len());
+    for command in [
+        &login("adult1", &portal)[..],
+        &login("adult3", &portal),
+        &["profiles", "leftovers"],
+        &["profiles", "leftovers", "--remove", "adult9", "--force"],
+    ] {
+        let e = h.outcome(command).unwrap_err();
+        assert_eq!(e.exit_code(), 1, "{command:?}: {e}");
+        assert!(
+            e.remedy().unwrap().starts_with("fertemr auth reset"),
+            "{command:?}: {e}"
+        );
+        assert_eq!((h.entries(), h.stub.log().len()), before, "{command:?}");
+    }
+}
+
+/// The refresh lock is not had in time, and another sign-in was stored while
+/// the first was being ended. The delete has gone through all the same, so both
+/// are ended before the error, which says to run it again. That finishes it.
+#[test]
+fn a_removal_without_the_lock_ends_what_it_deleted() {
+    for command in [
+        &["auth", "logout", "--profile", "adult1"][..],
+        &["profiles", "remove", "adult1", "--force"],
+    ] {
+        let h = H::new(Scenario::default());
+        h.signed_in("adult1");
+        let (store, key) = (h.store(), h.key("adult1"));
+        let mut second = store.get(&key).unwrap().unwrap();
+        second.session_id = Secret::new("dummy-second-session");
+        h.stub.meanwhile(move || store.put(&key, &second).unwrap());
+        let held = h.store().lock.hold(|| Ok(h.outcome(command)));
+        let e = held.unwrap().unwrap_err();
+        assert_eq!(e.exit_code(), 5, "{command:?}: {e}");
+        assert!(h.entries().is_empty(), "{command:?}");
+        assert_eq!(h.count(LOGOUT), 2, "{command:?}");
+        assert_eq!(h.profiles().names().count(), 1, "{command:?}");
+        assert_eq!(h.run(command), 0, "{command:?}");
+    }
 }
