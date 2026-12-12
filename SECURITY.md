@@ -44,8 +44,9 @@ Report a vulnerability privately through GitHub's "Report a vulnerability"
   after asking.
 - A keychain dialog that is denied or not answered, or a keychain out of
   reach, stops each of these with nothing signed out. Only with the vault's
-  key lost, or an entry damaged, do they go on without the portal being told,
-  and say so.
+  key lost, or an entry damaged, do `auth logout` and `profiles remove` go on
+  without the portal being told, and say so. With the key lost, `profiles
+  leftovers` stops with an error; `auth reset` is the way out.
 - `auth reset` removes every session and the vault key, for every `--config`,
   since all of them share the vault. It does not contact the portals, which
   end those sessions on their own after 25 to 30 minutes idle.

@@ -10,7 +10,7 @@ mod common;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use base64::engine::general_purpose::STANDARD;
@@ -135,6 +135,19 @@ impl H {
 
     fn settings(&self, profile: &str) -> LoginSettings {
         self.profiles().settings(&name(profile)).unwrap()
+    }
+
+    /// Run `args` as another fertemr while the next sign-in or sign-out is
+    /// being answered. Its exit code, once it ran.
+    fn meanwhile(&self, args: &[&str]) -> mpsc::Receiver<i32> {
+        let (tell, code) = mpsc::channel();
+        let (dir, keys) = (self.dir.clone(), self.keys.clone());
+        let args: Vec<String> = args.iter().map(ToString::to_string).collect();
+        self.stub.meanwhile(move || {
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            let _ = tell.send(run_in(&dir, keys, &args));
+        });
+        code
     }
 
     fn count(&self, entry: &str) -> usize {
@@ -863,13 +876,9 @@ fn overlapping_sign_ins_leave_one_entry() {
     let h = H::new(Scenario::default());
     let portal = h.stub.origin();
     assert_eq!(h.run(&["profiles", "add", "adult1"]), 0);
-    let (dir, keys, address) = (h.dir.clone(), h.keys.clone(), portal.clone());
-    h.stub.meanwhile(move || {
-        let other = [&login("adult1", &address)[..], &["--label", "kid2"]].concat();
-        assert_eq!(run_in(&dir, keys, &other), 0);
-    });
+    let second = h.meanwhile(&[&login("adult1", &portal)[..], &["--label", "kid2"]].concat());
     let first = [&login("adult1", &portal)[..], &["--label", "kid1"]].concat();
-    assert_eq!(h.run(&first), 2);
+    assert_eq!((h.run(&first), second.try_recv()), (2, Ok(0)));
     assert_eq!(h.stub.sign_ins(), 2);
     assert_eq!(h.entries().len(), 1);
     assert_eq!(h.settings("adult1").label.as_deref(), Some("kid2"));
@@ -965,13 +974,14 @@ fn a_sign_in_during_a_sign_out_is_not_dropped() {
     ] {
         let h = H::new(Scenario::default());
         h.signed_in("adult1");
-        let (dir, keys, portal) = (h.dir.clone(), h.keys.clone(), h.stub.origin());
-        h.stub.meanwhile(move || {
-            let code = run_in(&dir, keys, &login("adult1", &portal));
-            assert_eq!(code, if kept == 1 { 0 } else { 2 });
-        });
+        let portal = h.stub.origin();
+        let sign_in = h.meanwhile(&login("adult1", &portal));
         assert_eq!(h.run(command), 0);
+        // A removed profile is not configured, which is exit 2.
+        let code = if kept == 1 { 0 } else { 2 };
+        assert_eq!(sign_in.try_recv(), Ok(code), "{command:?}");
         assert_eq!(h.entries().len(), kept, "{command:?}");
+        assert_eq!(h.stub.holds_session(), kept == 1, "{command:?}");
     }
 }
 

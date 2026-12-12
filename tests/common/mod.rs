@@ -134,7 +134,8 @@ impl Stub {
     }
 
     /// Run `change` while the next accepted sign-in, or sign-out, is being answered: what
-    /// another fertemr does meanwhile.
+    /// another fertemr does meanwhile. It runs on the stub's thread, where a
+    /// failed assertion fails no test: send what it found back.
     pub fn meanwhile(&self, change: impl FnOnce() + Send + 'static) {
         self.state.lock().unwrap().meanwhile = Some(Box::new(change));
     }
@@ -244,12 +245,12 @@ fn serve(stream: TcpStream, port: u16, state: &Mutex<State>, scenario: &Scenario
         return respond(&stream, 200, json, fixture("login-ok.json").as_bytes());
     }
     // Every other call needs the session the portal holds.
+    let pair = (
+        req.headers.get("duuid").cloned().unwrap_or_default(),
+        req.headers.get("suuid").cloned().unwrap_or_default(),
+    );
     let held = {
         let mut s = state.lock().unwrap();
-        let pair = (
-            req.headers.get("duuid").cloned().unwrap_or_default(),
-            req.headers.get("suuid").cloned().unwrap_or_default(),
-        );
         let mut held = s.session.as_ref() == Some(&pair);
         if held && path != "User/Logout" {
             s.reads += 1;
@@ -282,7 +283,12 @@ fn serve(stream: TcpStream, port: u16, state: &Mutex<State>, scenario: &Scenario
     match path.as_str() {
         "User/GetUserPrefs" => answer("user.json"),
         "User/Logout" => {
-            state.lock().unwrap().session = None;
+            let mut s = state.lock().unwrap();
+            // Another sign-in may have opened a session of its own since.
+            if s.session.as_ref() == Some(&pair) {
+                s.session = None;
+            }
+            drop(s);
             respond(&stream, 200, json, br#"{"success":true,"msg":"","id":0}"#)
         }
         "PPVisits/List" if scenario.visits_fail => respond(
