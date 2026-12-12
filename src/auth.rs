@@ -24,6 +24,7 @@ use pk_cli_config::ConfigStore;
 use pk_cli_core::{output, CliError};
 use pk_cli_secrets::{OnePassword, OpRef, Secret};
 use serde_json::{json, Value};
+use std::cell::{Cell, RefCell};
 
 use crate::app::{configured, Config, Env};
 use crate::cli::{LoginCmd, BIN};
@@ -525,11 +526,12 @@ impl LoggedOut {
 pub fn logout(
     profile: &StoredProfile,
     settings: &LoginSettings,
+    config: &ConfigStore,
     env: &Env,
     json: bool,
     quiet: bool,
 ) -> Result<(), CliError> {
-    let done = forget_login(profile, settings, env)?;
+    let done = forget_login(profile, settings, config, env)?;
     if json {
         output::json(&done.to_json());
     } else if !quiet {
@@ -538,39 +540,98 @@ pub fn logout(
     Ok(())
 }
 
-/// What a login keeps, removed: the session, ended at the portal first (a
-/// failure to reach it, or to read the session, does not stop the removal),
-/// then the browser profile, which a hermetic run ([`Env::hermetic`]) leaves
-/// alone.
-fn forget_login(profile: &StoredProfile, settings: &LoginSettings, env: &Env) -> Result<LoggedOut, CliError> {
-    let mut told = None;
-    let mut removed = false;
-    if let Some(key) = settings.key(profile) {
-        let store = (env.sessions)()?;
-        let session = match store.held(&key)? {
-            Held::Nothing => None,
-            Held::Session(session) => Some(session),
+/// What a removal took out of the vault, to end at the portal once the
+/// refresh lock is released.
+#[derive(Default)]
+struct Taken {
+    sessions: RefCell<Vec<Session>>,
+    /// An entry went that can never be read.
+    lost: Cell<bool>,
+    any: Cell<bool>,
+}
+
+impl Taken {
+    /// Delete the profile's session and keep it here, with the lock held. It
+    /// is the one the profile has now, not one read before: another sign-in
+    /// may have finished since. Runs twice when another process held the
+    /// lock, and then takes what that one stored too.
+    fn take(&self, store: &SessionStore, profile: &StoredProfile, config: &ConfigStore) -> Result<bool, CliError> {
+        let profiles = configured(config)?;
+        let settings = match profiles.holder(profile) {
+            Ok(name) => profiles.settings::<LoginSettings>(&name)?,
+            // Another removal took the profile, and its session with it.
+            Err(_) => LoginSettings::default(),
+        };
+        let Some(key) = settings.key(profile) else {
+            return Ok(false);
+        };
+        let held = store.held(&key)?;
+        let gone = store.delete(&key)?;
+        match held {
+            Held::Nothing => {}
+            Held::Session(session) => self.sessions.borrow_mut().push(*session),
             Held::Lost(e) => {
                 eprintln!("warning: the portal was not told: {}", e.message());
-                told = Some(false);
-                None
+                self.lost.set(true);
             }
-        };
-        if let Some(s) = &session {
-            let ended = Api::new(&s.api_base).and_then(|api| api.sign_out(&s.device()));
-            if let Err(e) = &ended {
-                eprintln!("warning: the portal was not told: {}", e.message());
-            }
-            told = Some(ended.is_ok());
         }
-        removed = store.lock.forget(|| store.delete(&key))?;
+        self.any.set(self.any.get() || gone);
+        Ok(gone)
     }
+
+    /// Sign out each session at the portal, best effort. Whether the portal
+    /// was told of all; `None` with none to end.
+    fn end(&self) -> Option<bool> {
+        let ended = self
+            .sessions
+            .take()
+            .iter()
+            .map(end_at_portal)
+            .fold(None, |all, ok| Some(all.unwrap_or(true) && ok));
+        if self.lost.get() {
+            Some(false)
+        } else {
+            ended
+        }
+    }
+}
+
+/// Sign `s` out at the portal. A failure is a warning: the portal ends the
+/// session by itself when it has been idle.
+fn end_at_portal(s: &Session) -> bool {
+    let ended = Api::new(&s.api_base).and_then(|api| api.sign_out(&s.device()));
+    if let Err(e) = &ended {
+        eprintln!("warning: the portal was not told: {}", e.message());
+    }
+    ended.is_ok()
+}
+
+/// What a login keeps, removed: the session, which is then ended at the
+/// portal (a failure to reach it, or to read the session, does not stop the
+/// removal), then the browser profile, which a hermetic run
+/// ([`Env::hermetic`]) leaves alone. The session is read once before, so that
+/// a keychain dialog is not waited for with the lock held.
+fn forget_login(
+    profile: &StoredProfile,
+    settings: &LoginSettings,
+    config: &ConfigStore,
+    env: &Env,
+) -> Result<LoggedOut, CliError> {
+    let store = (env.sessions)()?;
+    if let Some(key) = settings.key(profile) {
+        store.held(&key)?;
+    }
+    let taken = Taken::default();
+    let gone = store.lock.forget(|| taken.take(&store, profile, config));
+    // Whatever was taken is ended, also when the removal then failed.
+    let told = taken.end();
+    gone?;
     let browser = match env.hermetic {
         true => None,
         false => Some(forget_browser(env, profile.storage())?),
     };
     Ok(LoggedOut {
-        session_removed: removed,
+        session_removed: taken.any.get(),
         signed_out_at_portal: told,
         browser_profile_removed: browser,
     })
@@ -587,9 +648,10 @@ fn forget_browser(env: &Env, storage: &StorageName) -> Result<bool, BrowserError
 // -------------------------------------------------------------- profiles
 
 /// `profiles remove`: the browser profile, the session and the config entry,
-/// in that order, without contacting the portal. The settings name the
-/// session, so no keychain item is read; they are read with the lock held,
-/// after any sign-in that was finishing.
+/// in that order; the session is then ended at the portal, as `auth logout`
+/// does. It is read once before anything goes, so a keychain that refuses or
+/// does not answer leaves the profile whole; with the key lost it goes
+/// without the portal being told.
 pub fn remove_login(
     gone: &StoredProfile,
     config: &ConfigStore,
@@ -597,12 +659,16 @@ pub fn remove_login(
     drop_entry: DropEntry<'_>,
 ) -> Result<(), CliError> {
     let store = (env.sessions)()?;
-    let delete = || {
-        let profiles = configured(config)?;
-        let settings: LoginSettings = profiles.settings(&profiles.holder(gone)?)?;
-        settings.key(gone).map_or(Ok(false), |key| store.delete(&key))
-    };
-    remove_with_browser(&store.lock, gone, |s| forget_browser(env, s), delete, drop_entry).map(drop)
+    let profiles = configured(config)?;
+    let settings: LoginSettings = profiles.settings(&profiles.holder(gone)?)?;
+    if let Some(key) = settings.key(gone) {
+        store.held(&key)?;
+    }
+    let taken = Taken::default();
+    let take = || taken.take(&store, gone, config);
+    let removed = remove_with_browser(&store.lock, gone, |s| forget_browser(env, s), take, drop_entry);
+    taken.end();
+    removed.map(drop)
 }
 
 /// What `profiles leftovers` looks at: the vault, and the browser profiles
@@ -618,11 +684,25 @@ pub fn leftovers(env: &Env, args: &LeftoversArgs, found: &mut Leftovers) -> Resu
 }
 
 /// The steps that can refuse come first, with everything then left in place:
-/// the keychain, then the browser profile (a Chrome still open on it).
+/// the keychain, then the browser profile (a Chrome still open on it). Then
+/// each session is signed out at the portal, and deleted. No profile has
+/// them, so no sign-in stores one there meanwhile.
 pub fn remove_leftover(env: &Env, left: &Leftover) -> Result<(), CliError> {
     let store = (env.sessions)()?;
-    store.check_key(left)?;
+    let sessions = match left.entries {
+        0 => Vec::new(),
+        _ => store.left_under(&left.storage_name)?,
+    };
     forget_browser(env, &left.storage_name)?;
+    for session in sessions {
+        match session {
+            Some(s) => drop(end_at_portal(&s)),
+            None => eprintln!(
+                "warning: an entry under `{}` does not read, so the portal was not told",
+                left.storage_name
+            ),
+        }
+    }
     store.remove_leftover(left)
 }
 

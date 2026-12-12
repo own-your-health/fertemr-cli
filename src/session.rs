@@ -25,7 +25,7 @@ use pk_cli_auth::profile::{remove_vault_leftover, vault_leftovers};
 use pk_cli_auth::refresh_lock::RefreshLock;
 use pk_cli_auth::vault::{self, Vault, KEY_UNUSABLE};
 use pk_cli_config::profile::leftovers::{Leftover, Leftovers, LeftoversArgs};
-use pk_cli_config::profile::{ProfileName, StoredProfile};
+use pk_cli_config::profile::{ProfileName, StorageName, StoredProfile};
 use pk_cli_core::{CliError, Reason};
 use pk_cli_secrets::{CredentialStore, Secret};
 use serde::{Deserialize, Serialize};
@@ -241,14 +241,18 @@ impl SessionStore {
         vault_leftovers(&self.vault, args, &[], found)
     }
 
-    /// Read the vault's key, which deleting `left`'s entries needs, so that a
-    /// keychain that refuses or does not answer stops a removal before it
-    /// starts.
-    pub fn check_key(&self, left: &Leftover) -> Result<(), CliError> {
-        match left.entries {
-            0 => Ok(()),
-            _ => self.vault.names().map(drop),
-        }
+    /// The sessions under a storage name that no profile has, to end at their
+    /// portal; `None` for one that can never be read. A keychain that refuses
+    /// or does not answer is an error.
+    pub fn left_under(&self, storage: &StorageName) -> Result<Vec<Option<Session>>, CliError> {
+        let names = self.vault.names()?;
+        let prefix = storage.entry("");
+        let read = |name: &String| match self.vault.get(name) {
+            Ok(raw) => Ok(raw.and_then(|raw| Session::from_entry(serde_json::from_str(raw.expose()).ok()?))),
+            Err(e) if e.remedy() == Some(vault::REMEDY_DELETE_ENTRY) => Ok(None),
+            Err(e) => Err(e),
+        };
+        names.iter().filter(|n| n.starts_with(&prefix)).map(read).collect()
     }
 
     /// Delete the entries counted in `left`, which no profile has.

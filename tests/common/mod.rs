@@ -133,7 +133,7 @@ impl Stub {
         self.state.lock().unwrap().session.is_some()
     }
 
-    /// Run `change` while the next accepted sign-in is being answered: what
+    /// Run `change` while the next accepted sign-in, or sign-out, is being answered: what
     /// another fertemr does meanwhile.
     pub fn meanwhile(&self, change: impl FnOnce() + Send + 'static) {
         self.state.lock().unwrap().meanwhile = Some(Box::new(change));
@@ -260,6 +260,13 @@ fn serve(stream: TcpStream, port: u16, state: &Mutex<State>, scenario: &Scenario
         }
         held
     };
+    let meanwhile = match path.as_str() {
+        "User/Logout" => state.lock().unwrap().meanwhile.take(),
+        _ => None,
+    };
+    if let Some(change) = meanwhile {
+        change();
+    }
     if path == "User/Logout" && scenario.logout_fails {
         return respond(
             &stream,

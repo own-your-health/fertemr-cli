@@ -161,14 +161,14 @@ command is exit 3 naming the sign-in that starts a new one (`auth login
 
 | What | Where | Removed by |
 | --- | --- | --- |
-| The session: the portal, its API address, the device id, the session id, the patient's ids and name, the sign-in time; one entry `<storage name>/<portal>/<label>` | fertemr's vault: one encrypted, owner-only (`0600`) file per entry under `~/.config/fertemr/vault/`, sealed with one key, the keychain item `vault-key` in service `piekstra.fertemr` | `fertemr auth logout --profile <NAME>`, which also signs out at the portal; `fertemr profiles remove <NAME>`; `fertemr auth reset` removes every entry and the key |
+| The session: the portal, its API address, the device id, the session id, the patient's ids and name, the sign-in time; one entry `<storage name>/<portal>/<label>` | fertemr's vault: one encrypted, owner-only (`0600`) file per entry under `~/.config/fertemr/vault/`, sealed with one key, the keychain item `vault-key` in service `piekstra.fertemr` | `fertemr auth logout --profile <NAME>`, or `fertemr profiles remove <NAME>`, which also sign out at the portal; `fertemr auth reset` removes every entry and the key without telling it |
 | The Chrome profile `--browser` signs in through, one per profile | `~/Library/Application Support/piekstra.fertemr/browser-profile-<storage name>`, owner-only (`0700`); under `$XDG_DATA_HOME` on Linux | `fertemr auth logout --profile <NAME>`, after the session; `fertemr profiles remove <NAME>`, before it |
 | The profile's portal, clinic name and label | fertemr's config file | `fertemr profiles remove <NAME>`, after its session and browser profile |
 
 The vault is one per Mac or Linux account, whatever `--config` says: `fertemr
 auth reset` removes the sessions of every config. It is for a lost or damaged
 key, and asks first, or takes `--force`. `auth logout` and `profiles remove`
-work without the key; `auth logout` then cannot tell the portal.
+work without the key, but then cannot tell the portal, and say so.
 
 A profile's storage name is the name it was added with; a profile added by
 v0.2.0 or later has 16 random hex digits after it. A rename does not change
@@ -184,6 +184,7 @@ and browser profiles. Scripts may need these changes:
   that may run twice checks `profiles list --json` first, and adds only a
   name that is not in it.
 - `profiles remove` of an unknown profile is exit 2 (it was 4).
+- `profiles remove` signs out at the portal, as `auth logout` does.
 - `profiles add` and `profiles remove` print `profile-change/v1`, with
   `action` and `name`. `profile-add/v1` and `profile-remove/v1`, with their
   `profile`, `added`, `session_removed` and `browser_profile_removed`, are
