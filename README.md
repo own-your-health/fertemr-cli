@@ -100,11 +100,17 @@ fertemr api PPVisits/List --profile me
 portal's public `config.json` for the clinic's name and its API address,
 and signs in only to an API on `fertemr.com` over https.
 
-Every command that reads a portal takes `--profile <NAME>` (or
-`FERTEMR_PROFILE`). There is no default profile, and a lone profile is never
-picked: without one, or with one not configured, the command is exit 2 and
-lists the configured profiles. `profiles`, `orgs`, `auth reset`, `info`,
-`self-update` and `completions` take no `--profile`.
+Every command that uses a sign-in takes `--profile <NAME>`. No variable,
+default or lone profile stands in for it: without it, or with a profile that
+is not configured, the command is exit 2 and lists the configured profiles,
+before the keychain is read or a request made. `profiles`, `orgs`, `auth
+reset`, `info`, `self-update` and `completions` refuse `--profile` (exit 2).
+
+`fertemr profiles rename <FROM> <TO>` keeps the profile signed in. A profile
+removed and added again starts signed out. `fertemr profiles leftovers` lists
+the sessions and browser profiles that no profile in the config has, and
+`--remove <STORAGE_NAME>` deletes one after asking, or with `--force`.
+Another `--config` of yours may still use a listed one.
 
 Every command takes `--json` and prints one schema-tagged document, except
 `records export --ndjson`, whose NDJSON stream is the output (`--json` with
@@ -118,13 +124,15 @@ it is exit 2).
 | `orgs list` / `show` | `org-list/v1` |
 | `api` | `api-response/v1`: the envelope's data, as the portal answers it |
 | `auth login` / `status` / `logout` / `reset` | `auth-login/v1` / `auth-status/v1` / `auth-logout/v1` / `auth-reset/v1` |
-| `profiles list` / `add` / `remove` | `profile-list/v1` / `profile-add/v1` / `profile-remove/v1` |
+| `profiles list` | `profile-list/v1` |
+| `profiles add` / `rename` / `remove` | `profile-change/v1` |
+| `profiles leftovers` / `--remove` | `profile-leftovers/v1` / `profile-leftover-removed/v1` |
 | `info` | `cli-info/v1`: profiles `health-records/v1` and `documents/v1`, capabilities `login-profiles` and `auth-status-check` |
 
 Exit codes: 0 ok, 2 usage, 3 not signed in or the portal ended the session,
 4 not found (a portal with no `config.json`, a document id the portal does
 not list), 5 the portal's answer could not be read or it failed, 6 a
-destructive command (`auth reset`, `profiles remove`) without a terminal to
+destructive command (`auth reset`, `profiles remove`, `profiles leftovers --remove`) without a terminal to
 ask on and without `--force`.
 
 ## Signing in
@@ -153,9 +161,30 @@ command is exit 3 naming the sign-in that starts a new one (`auth login
 
 | What | Where | Removed by |
 | --- | --- | --- |
-| The session: the portal, its API address, the device id, the session id, the patient's ids and name, the sign-in time; one entry `<profile>/<portal>/<patient>` | fertemr's vault: one encrypted, owner-only (`0600`) file per entry under `~/.config/fertemr/vault/`, sealed with one key, the keychain item `vault-key` in service `piekstra.fertemr` | `fertemr auth logout --profile <NAME>`, which also signs out at the portal; `fertemr auth reset` removes every entry and the key |
-| The Chrome profile `--browser` signs in through, one per profile | `~/Library/Application Support/piekstra.fertemr/browser-profile-<profile>`, owner-only (`0700`); under `$XDG_DATA_HOME` on Linux | `fertemr auth logout --profile <NAME>`, after the session |
+| The session: the portal, its API address, the device id, the session id, the patient's ids and name, the sign-in time; one entry `<storage name>/<portal>/<label>` | fertemr's vault: one encrypted, owner-only (`0600`) file per entry under `~/.config/fertemr/vault/`, sealed with one key, the keychain item `vault-key` in service `piekstra.fertemr` | `fertemr auth logout --profile <NAME>`, which also signs out at the portal; `fertemr profiles remove <NAME>`; `fertemr auth reset` removes every entry and the key |
+| The Chrome profile `--browser` signs in through, one per profile | `~/Library/Application Support/piekstra.fertemr/browser-profile-<storage name>`, owner-only (`0700`); under `$XDG_DATA_HOME` on Linux | `fertemr auth logout --profile <NAME>`, after the session; `fertemr profiles remove <NAME>`, before it |
 | The profile's portal, clinic name and label | fertemr's config file | `fertemr profiles remove <NAME>`, after its session and browser profile |
+
+The vault is one per Mac or Linux account, whatever `--config` says: `fertemr
+auth reset` removes the sessions of every config. It is for a lost or damaged
+key, and asks first, or takes `--force`. `auth logout` and `profiles remove`
+work without the key; `auth logout` then cannot tell the portal.
+
+A profile's storage name is the name it was added with; a profile added by
+v0.2.0 or later has 16 random hex digits after it. A rename does not change
+it.
+
+## Upgrading from v0.1.x
+
+Nothing to do for sign-ins: the profiles you have keep their names, sessions
+and browser profiles. Scripts that set `FERTEMR_PROFILE` pass `--profile`
+instead.
+
+Going back to v0.1.2 works as long as no profile was added or renamed since
+the upgrade. After that v0.1.2 refuses the config (exit 1, "was written by a
+newer version") and changes nothing. Before you install it, remove each
+profile added since and rename each renamed one back, with this release; or
+put back a copy of the config made before the first such change.
 
 ## What the export carries
 

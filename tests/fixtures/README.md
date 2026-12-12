@@ -30,6 +30,11 @@ together, and every date, amount and text are invented for the tests.
 | `hp-instance.json` | `PPHP/Instance`: one form's sections, questions, options and answers |
 | `calendar.json`, `calendar-empty.json` | `PPCalendar/List`, with and without events |
 
+`written-by-v0.1.2.json` is a config, a vault (its files in base64) and the
+vault's key written by fertemr v0.1.2's own code with dummy values: two
+profiles, one with a label of its own, each with a session. The key was made
+for this file.
+
 How a form answer names one of its question's options is not yet
 confirmed; `hp-instance.json` names it by the option's id, and fertemr also
 reads it by the option's value.

@@ -5,14 +5,24 @@ use std::path::PathBuf;
 use clap::{Args, Parser, Subcommand};
 use clap_complete::Shell;
 use pk_cli_browser::BrowserArgs;
+use pk_cli_config::profile::command::ProfilesWithoutAdopt;
+use pk_cli_config::profile::{FlagHelp, ProfileFlag};
 use pk_cli_core::{CommonArgs, RangeArgs};
 use pk_cli_secrets::SecretSourceArgs;
 use pk_cli_selfupdate::SelfUpdateArgs;
 
 pub const BIN: &str = "fertemr";
 
-/// The environment's fallback for --profile.
-pub const PROFILE_ENV: &str = "FERTEMR_PROFILE";
+/// What `--profile`'s help says.
+pub struct Help;
+
+impl FlagHelp for Help {
+    const ABOUT: &'static str = "The login to use, one per portal account. Every command that uses a sign-in \
+                                 (auth, patients, records, documents, api) requires it, except `auth reset`, which \
+                                 covers every profile; `auth reset` and the other commands refuse it. \
+                                 There is no default.";
+    const SIGN_IN: &'static str = "auth login --profile <NAME> --portal <PORTAL> --stdin";
+}
 
 /// Patient portals on the FERT fertility EMR (portal-<clinic>.fertemr.com):
 /// lab results, visits, embryology, documents, messages and intake forms,
@@ -28,11 +38,8 @@ pub struct Cli {
     #[arg(long, global = true, value_name = "PATH")]
     pub config: Option<PathBuf>,
 
-    /// The login to use: a profile added with `fertemr profiles add <NAME>`
-    /// and signed in with `fertemr auth login --profile <NAME>`. There is no
-    /// default profile.
-    #[arg(long, global = true, env = PROFILE_ENV, value_name = "NAME")]
-    pub profile: Option<String>,
+    #[command(flatten)]
+    pub profile: ProfileFlag<Help>,
 
     #[command(subcommand)]
     pub command: Command,
@@ -45,7 +52,7 @@ pub enum Command {
     Auth(AuthCmd),
     /// The logins: one profile per portal account (profile-list/v1).
     #[command(subcommand)]
-    Profiles(ProfilesCmd),
+    Profiles(ProfilesWithoutAdopt),
     /// A clinic's portal, read from its public configuration (org-list/v1).
     #[command(subcommand)]
     Orgs(OrgsCmd),
@@ -95,8 +102,10 @@ pub enum AuthCmd {
     /// Sign out at the portal and remove the profile's stored session, then
     /// the browser profile its --browser sign-in keeps (auth-logout/v1).
     Logout,
-    /// Remove every profile's stored session and the vault's key from the
-    /// keychain (auth-reset/v1). Asks first; without a terminal it needs
+    /// Remove every stored session and the vault's key from the keychain
+    /// (auth-reset/v1): the way out when the key is lost or damaged. Every
+    /// --config shares the one vault, so the sessions of the others go too.
+    /// Asks first; without a terminal it needs
     /// --force (exit 6).
     Reset {
         /// Do not ask.
@@ -128,25 +137,6 @@ pub struct LoginCmd {
     /// once the portal has ended it).
     #[arg(long)]
     pub overwrite: bool,
-}
-
-#[derive(Subcommand, Debug)]
-pub enum ProfilesCmd {
-    /// The configured profiles, by name (profile-list/v1).
-    #[command(visible_alias = "ls")]
-    List,
-    /// Add a profile: 1 to 32 lowercase letters, digits, `-` or `_`,
-    /// starting with a letter or a digit (profile-add/v1).
-    Add { name: String },
-    /// Remove a profile with its stored session and the browser profile its
-    /// --browser sign-in keeps (profile-remove/v1). Asks first; without a
-    /// terminal it needs --force (exit 6).
-    Remove {
-        name: String,
-        /// Do not ask.
-        #[arg(long)]
-        force: bool,
-    },
 }
 
 #[derive(Subcommand, Debug)]

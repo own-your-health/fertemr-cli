@@ -77,6 +77,8 @@ struct State {
     log: Vec<String>,
     bodies: Vec<(String, Value)>,
     sign_ins: usize,
+    /// Run once, while a sign-in is being answered.
+    meanwhile: Option<Box<dyn FnOnce() + Send>>,
 }
 
 pub struct Stub {
@@ -129,6 +131,12 @@ impl Stub {
 
     pub fn holds_session(&self) -> bool {
         self.state.lock().unwrap().session.is_some()
+    }
+
+    /// Run `change` while the next accepted sign-in is being answered: what
+    /// another fertemr does meanwhile.
+    pub fn meanwhile(&self, change: impl FnOnce() + Send + 'static) {
+        self.state.lock().unwrap().meanwhile = Some(Box::new(change));
     }
 
     /// The portal ends its session, as it does after its own idle limit.
@@ -228,6 +236,9 @@ fn serve(stream: TcpStream, port: u16, state: &Mutex<State>, scenario: &Scenario
         s.session = Some((device, SESSION.into()));
         s.sign_ins += 1;
         s.reads = 0;
+        if let Some(change) = s.meanwhile.take() {
+            change();
+        }
         return respond(&stream, 200, json, fixture("login-ok.json").as_bytes());
     }
     // Every other call needs the session the portal holds.

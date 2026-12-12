@@ -7,10 +7,11 @@
 //! portal password is never kept.
 //!
 //! The entries are the vault's (`pk_cli_auth::vault`, cli-common DESIGN.md
-//! §2.5): `<profile>/<org>/<patient>` ([`Key`]), each in its own encrypted owner-only file
-//! under `~/.config/fertemr/vault/`, all under one key, the keychain item
-//! `vault-key` in `piekstra.fertemr`. A run with nothing stored reads no
-//! keychain item at all.
+//! §2.5): `<storage name>/<org>/<patient>` ([`Key`]), each in its own
+//! encrypted owner-only file under `~/.config/fertemr/vault/`, all under one
+//! key, the keychain item `vault-key` in `piekstra.fertemr`. A run with
+//! nothing stored reads no keychain item at all. Every write and removal goes
+//! through [`SessionStore::lock`].
 //!
 //! [`KEYCHAIN_SERVICE_ENV`] names another keychain service for the key, for
 //! the tests and the smoke run, and moves the vault under
@@ -20,8 +21,11 @@
 
 use std::path::PathBuf;
 
+use pk_cli_auth::profile::{remove_vault_leftover, vault_leftovers};
+use pk_cli_auth::refresh_lock::RefreshLock;
 use pk_cli_auth::vault::{self, Vault};
-use pk_cli_config::profile::ProfileName;
+use pk_cli_config::profile::leftovers::{Leftover, Leftovers, LeftoversArgs};
+use pk_cli_config::profile::{ProfileName, StoredProfile};
 use pk_cli_core::{CliError, Reason};
 use pk_cli_secrets::{CredentialStore, Secret};
 use serde::{Deserialize, Serialize};
@@ -54,18 +58,27 @@ pub struct Session {
     pub signed_in_at: String,
 }
 
-/// A session's vault entry: `<profile>/<org>/<patient>`, the organization
-/// being the portal's short name and the patient the user's label.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A session's vault entry: `<storage name>/<org>/<patient>`, the
+/// organization being the portal's short name and the patient the user's
+/// label. Both are in the profile's settings, so the entry is found without
+/// listing the vault, which would need its key.
+#[derive(Debug, Clone)]
 pub struct Key {
-    pub profile: ProfileName,
+    pub profile: StoredProfile,
     pub org: String,
     pub patient: String,
 }
 
+impl Key {
+    /// What follows the storage name.
+    fn entry(&self) -> String {
+        format!("{}/{}", self.org, self.patient)
+    }
+}
+
 impl std::fmt::Display for Key {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}/{}/{}", self.profile, self.org, self.patient)
+        f.write_str(&self.profile.storage().entry(&self.entry()))
     }
 }
 
@@ -132,6 +145,8 @@ impl Session {
 /// The sessions, one per profile.
 pub struct SessionStore {
     vault: Vault,
+    /// Held around every write and removal of a session.
+    pub lock: RefreshLock,
 }
 
 impl SessionStore {
@@ -142,19 +157,24 @@ impl SessionStore {
             None => Vault::for_binary(BIN)?,
             Some(service) => Vault::new(CredentialStore::new(service), test_vault_dir()?),
         };
-        Ok(SessionStore { vault })
+        let lock = match hermetic() {
+            false => RefreshLock::for_binary(BIN)?,
+            true => lock_beside(&vault),
+        };
+        Ok(SessionStore { vault, lock })
     }
 
     /// A store over `vault`: the tests' in-memory one.
     pub fn with_vault(vault: Vault) -> SessionStore {
-        SessionStore { vault }
+        let lock = lock_beside(&vault);
+        SessionStore { vault, lock }
     }
 
     /// The session stored under `key`, `None` when none is. An entry this
     /// fertemr cannot read is an error naming the profile and the command
     /// that removes it, never what it holds.
     pub fn get(&self, key: &Key) -> Result<Option<Session>, CliError> {
-        let profile = &key.profile;
+        let profile = key.profile.name();
         let Some(raw) = self.vault.get(&key.to_string()).map_err(|e| remedied(e, profile))? else {
             return Ok(None);
         };
@@ -165,24 +185,43 @@ impl SessionStore {
     /// The session, for a command that reads the portal: none stored is
     /// exit 3, with the sign-in that stores one.
     pub fn load(&self, key: &Key) -> Result<Session, CliError> {
-        self.get(key)?.ok_or_else(|| not_signed_in(&key.profile))
+        self.get(key)?.ok_or_else(|| not_signed_in(key.profile.name()))
     }
 
     pub fn put(&self, key: &Key, session: &Session) -> Result<(), CliError> {
         self.vault
             .put_json(&key.to_string(), &session.entry())
-            .map_err(|e| remedied(e, &key.profile))
+            .map_err(|e| remedied(e, key.profile.name()))
     }
 
-    /// Whether there was a session to remove. Reads no keychain item.
+    /// Whether a session is stored under `key`. Reads no keychain item.
+    pub fn contains(&self, key: &Key) -> Result<bool, CliError> {
+        self.vault.contains(&key.to_string())
+    }
+
+    /// Whether there was a session to remove. By name, not by listing the
+    /// vault (`Vault::remove_owned`), so it needs no key: `auth logout` and
+    /// `profiles remove` work with the key lost.
     pub fn delete(&self, key: &Key) -> Result<bool, CliError> {
-        self.vault.delete(&key.to_string())
+        Ok(self.vault.remove_entries(key.profile.storage(), &[&key.entry()])? > 0)
+    }
+
+    /// The vault's part of `profiles leftovers`.
+    pub fn leftovers(&self, args: &LeftoversArgs, found: &mut Leftovers) -> Result<(), CliError> {
+        vault_leftovers(&self.vault, args, &[], found)
+    }
+
+    /// Delete the entries counted in `left`, which no profile has.
+    pub fn remove_leftover(&self, left: &Leftover) -> Result<(), CliError> {
+        self.lock.forget(|| remove_vault_leftover(&self.vault, left))?;
+        Ok(())
     }
 
     /// Remove every profile's session and the vault's key (`auth reset`).
-    /// How many entries were removed.
+    /// How many entries were removed. Through the lock, as every removal is,
+    /// so a sign-in that is finishing cannot put its session back.
     pub fn clear(&self) -> Result<usize, CliError> {
-        self.vault.clear()
+        self.lock.forget(|| self.vault.clear())
     }
 }
 
@@ -246,6 +285,11 @@ fn service_override(value: Option<&str>) -> Option<&str> {
     value.map(str::trim).filter(|s| !s.is_empty())
 }
 
+/// A test's lock, beside its vault.
+fn lock_beside(vault: &Vault) -> RefreshLock {
+    RefreshLock::at(vault.dir().join("../token-refresh.lock"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -255,12 +299,14 @@ mod tests {
     fn temp_dir(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("fertemr-session-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        dir
+        dir.join("vault")
     }
 
     fn key(profile: &str) -> Key {
+        let profiles: pk_cli_config::profile::Profiles =
+            serde_json::from_str(&format!(r#"{{"{profile}":{{}}}}"#)).unwrap();
         Key {
-            profile: ProfileName::parse(profile).unwrap(),
+            profile: profiles.stored(&ProfileName::parse(profile).unwrap()).unwrap(),
             org: "someclinic".into(),
             patient: profile.into(),
         }
@@ -317,7 +363,7 @@ mod tests {
         assert!(!store.delete(&key("adult1")).unwrap());
         assert!(store.load(&key("adult1")).err().unwrap().is_auth());
         assert_eq!(store.clear().unwrap(), 0);
-        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
 
     #[test]
@@ -343,7 +389,7 @@ mod tests {
                 "{e}"
             );
         }
-        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
 
     #[test]
@@ -356,6 +402,36 @@ mod tests {
         let fresh = SessionStore::with_vault(Vault::new(keys, &dir));
         let e = fresh.get(&key("adult1")).err().unwrap();
         assert!(e.remedy().unwrap().contains("auth reset"), "{e}");
-        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+    }
+
+    /// A sign-in stores its session while `auth reset` runs: the reset waits
+    /// for it and removes that one too.
+    #[test]
+    fn a_reset_during_a_sign_in_leaves_no_session() {
+        let dir = temp_dir("reset");
+        let keys = Arc::new(MemoryKeys::new());
+        let open = || SessionStore::with_vault(Vault::new(keys.clone(), &dir));
+        let signing_in = open();
+        signing_in.put(&key("adult1"), &dummy()).unwrap();
+        std::thread::scope(|s| {
+            let reset = signing_in
+                .lock
+                .hold(|| {
+                    let reset = s.spawn(|| open().clear());
+                    // The reset's first removal, which does not wait.
+                    let started = std::time::Instant::now();
+                    while signing_in.contains(&key("adult1"))? {
+                        assert!(started.elapsed().as_secs() < 10, "the reset removed nothing");
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                    signing_in.put(&key("adult1"), &dummy())?;
+                    Ok(reset)
+                })
+                .unwrap();
+            reset.join().unwrap().unwrap();
+        });
+        assert!(!signing_in.contains(&key("adult1")).unwrap());
+        std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
 }
