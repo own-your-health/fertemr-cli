@@ -702,13 +702,24 @@ pub fn remove_login(
     let profiles = configured(config)?;
     let settings: LoginSettings = profiles.settings(&profiles.holder(gone)?)?;
     let held = settings.key(gone).map(|key| store.held(&key)).transpose()?;
+    // A profile with no session has had nothing read: the keychain is asked
+    // whether it can be reached before the browser profile goes.
+    store.reachable()?;
     forget_browser(env, gone.storage())?;
     let removal = Removal::default();
     if let Some(held) = &held {
         removal.end_first(held);
     }
     let take = || removal.take(&store, gone, config);
-    let removed = remove_with_browser(&store.lock, gone, |s| forget_browser(env, s), take, drop_entry);
+    // The check is the one above, made before the browser profile went.
+    let removed = remove_with_browser(
+        &store.lock,
+        gone,
+        || Ok(()),
+        |s| forget_browser(env, s),
+        take,
+        drop_entry,
+    );
     removal.end_taken();
     removed.map(drop)
 }

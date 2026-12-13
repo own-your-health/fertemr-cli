@@ -237,6 +237,13 @@ impl SessionStore {
         self.vault.contains(&key.to_string())
     }
 
+    /// Exit 5 when the keychain is out of reach, which [`delete`](Self::delete)
+    /// would meet only after the browser profile is gone. It reads nothing and
+    /// raises no dialog.
+    pub fn reachable(&self) -> Result<(), CliError> {
+        self.vault.reachable()
+    }
+
     /// Whether there was a session to remove. By name, not by listing the
     /// vault (`Vault::remove_owned`), so it needs no key: `auth logout` and
     /// `profiles remove` work with the key lost.

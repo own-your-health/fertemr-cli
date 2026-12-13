@@ -224,12 +224,16 @@ fn destructive_commands_ask_or_need_force() {
     t.cmd().args(["-q", "profiles", "add", "adult1"]).assert().success();
     t.cmd().args(["profiles", "remove", "adult1"]).assert().code(6);
     t.cmd().args(["auth", "reset"]).assert().code(6);
+    // HOME is a scratch folder, where macOS has no keychain to reach: the
+    // removal stops before anything goes (exit 5), and the profile stays. A
+    // removal that goes through is tested in process.
     t.cmd()
         .args(["-q", "profiles", "remove", "adult1", "--force"])
         .assert()
-        .success();
+        .code(5);
+    t.cmd().args(["profiles", "list"]).assert().success().stdout("adult1\n");
     t.cmd()
-        .args(["profiles", "remove", "adult1", "--force"])
+        .args(["profiles", "remove", "adult9", "--force"])
         .assert()
         .code(2);
 }
