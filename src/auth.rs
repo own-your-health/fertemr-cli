@@ -691,6 +691,8 @@ fn forget_browser(env: &Env, storage: &StorageName) -> Result<bool, BrowserError
 /// as `auth logout` does, and the config entry, in that order. The session is
 /// read before anything goes, so a keychain that refuses or does not answer
 /// leaves the profile whole, and so does a Chrome open on the browser profile.
+/// A profile with no session has nothing read: `SessionStore::reachable` then
+/// stops it, with the keychain out of reach, before the browser profile goes.
 /// With the key lost the session goes without the portal being told.
 pub fn remove_login(
     gone: &StoredProfile,
@@ -702,13 +704,24 @@ pub fn remove_login(
     let profiles = configured(config)?;
     let settings: LoginSettings = profiles.settings(&profiles.holder(gone)?)?;
     let held = settings.key(gone).map(|key| store.held(&key)).transpose()?;
+    // A profile with no session has had nothing read: the keychain is asked
+    // whether it can be reached before the browser profile goes.
+    store.reachable()?;
     forget_browser(env, gone.storage())?;
     let removal = Removal::default();
     if let Some(held) = &held {
         removal.end_first(held);
     }
     let take = || removal.take(&store, gone, config);
-    let removed = remove_with_browser(&store.lock, gone, |s| forget_browser(env, s), take, drop_entry);
+    // The check is the one above, made before the browser profile went.
+    let removed = remove_with_browser(
+        &store.lock,
+        gone,
+        || Ok(()),
+        |s| forget_browser(env, s),
+        take,
+        drop_entry,
+    );
     removal.end_taken();
     removed.map(drop)
 }

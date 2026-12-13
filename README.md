@@ -179,6 +179,21 @@ A profile's storage name is the name it was added with; a profile added by
 v0.2.0 or later has 16 random hex digits after it. A rename does not change
 it.
 
+## Upgrading to v0.3.0
+
+Nothing to do for sessions. Scripts change where they relied on one of these:
+
+- A keychain that did not give the vault's key has `error.reason`
+  `key_not_read`: exit 1 for a denied dialog, exit 3 for a refusal or a dialog
+  nobody answered. A lost key is `vault_key_unusable`, a keychain out of reach
+  `keychain_unreachable` (exit 5). `credential_unreadable` is only a stored
+  session that is damaged.
+- `profiles remove` of a profile with no session, with the keychain out of
+  reach, changes nothing (exit 5). It removed the browser profile and the
+  profile.
+
+Going back to v0.2.1 works.
+
 ## Upgrading from v0.1.x
 
 Nothing to do for sign-ins: the profiles you have keep their names, sessions
