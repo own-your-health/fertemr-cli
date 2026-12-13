@@ -691,6 +691,8 @@ fn forget_browser(env: &Env, storage: &StorageName) -> Result<bool, BrowserError
 /// as `auth logout` does, and the config entry, in that order. The session is
 /// read before anything goes, so a keychain that refuses or does not answer
 /// leaves the profile whole, and so does a Chrome open on the browser profile.
+/// A profile with no session has nothing read: `SessionStore::reachable` then
+/// stops it, with the keychain out of reach, before the browser profile goes.
 /// With the key lost the session goes without the portal being told.
 pub fn remove_login(
     gone: &StoredProfile,
