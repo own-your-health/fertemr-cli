@@ -723,6 +723,45 @@ fn a_sign_out_the_portal_fails_still_removes_the_session() {
     assert!(h.stub.holds_session(), "the portal was not told");
 }
 
+/// `auth reset`'s document is the family's `auth-reset/v1`: `entries_removed`,
+/// with `sessions_removed` kept for this version (deprecated),
+/// `ended_at_provider`, and the command to sign in again, which its text says
+/// too.
+#[test]
+fn a_reset_says_the_shared_fields() {
+    let h = H::new(Scenario::default());
+    h.signed_in("adult1");
+    let stored = h.entries().len();
+    assert!(stored > 0);
+    let v = fertemr::auth::reset_done(&h.store()).unwrap();
+    assert_eq!(v["schema"], "auth-reset/v1", "{v}");
+    assert_eq!(v["entries_removed"], stored, "{v}");
+    assert_eq!(v["sessions_removed"], v["entries_removed"], "{v}");
+    assert_eq!(v["ended_at_provider"], false, "{v}");
+    let remedy = "sign in again: `fertemr auth login --browser --profile <NAME>`";
+    assert_eq!(v["remedy"], remedy, "{v}");
+    assert!(h.entries().is_empty());
+    assert_eq!(
+        fertemr::auth::reset_text(&v),
+        format!("reset: {stored} stored session(s) and the vault's key removed; no portal was told, so each session stays live there until it ends by itself; {remedy}")
+    );
+}
+
+/// `auth key` returns its report's exit code through `run`: 0 for the key, 1
+/// for a vault whose key is gone. It takes no `--profile`.
+#[test]
+fn auth_key_returns_its_code_through_run() {
+    let h = H::new(Scenario::default());
+    h.signed_in("adult1");
+    assert_eq!(h.outcome(&["auth", "key", "--no-dialog"]).unwrap(), 0);
+    let lost: Arc<dyn KeyStore> = Arc::new(MemoryKeys::new());
+    let code = outcome_in(&h.dir, lost, &["auth", "key", "--no-dialog"]);
+    assert_eq!(code.unwrap(), 1);
+    let e = h.outcome(&["auth", "key", "--profile", "adult1"]).unwrap_err();
+    assert_eq!(e.exit_code(), 2, "{e}");
+    assert!(e.to_string().contains("--profile"), "{e}");
+}
+
 #[test]
 fn profiles_and_reset() {
     let h = H::new(Scenario::default());
