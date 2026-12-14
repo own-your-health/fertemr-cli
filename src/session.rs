@@ -180,6 +180,11 @@ impl SessionStore {
         SessionStore { vault, lock }
     }
 
+    /// The vault: `auth key` reads its key.
+    pub fn vault(&self) -> &Vault {
+        &self.vault
+    }
+
     /// Read the vault's key, if the vault has any entry, whoever's: nothing can
     /// be stored without it. So a keychain that refuses or does not answer, or a
     /// lost key, stops a sign-in before it starts. With nothing stored it reads
@@ -304,7 +309,7 @@ fn remedied(e: CliError, profile: &ProfileName) -> CliError {
 }
 
 /// The error of a lost key, naming fertemr's own way out.
-fn lost_key(e: CliError) -> CliError {
+pub fn lost_key(e: CliError) -> CliError {
     match e.remedy() {
         Some(vault::REMEDY_CLEAR) => e.with_remedy(format!(
             "{BIN} auth reset removes every session and the key, for every --config; then sign in again"

@@ -57,7 +57,12 @@ Report a vulnerability privately through GitHub's "Report a vulnerability"
 - Every command that uses a sign-in must name its profile with `--profile`.
   No variable, setting or default stands in for it.
 - The config file holds the profile names and each one's portal, clinic name
-  and label.
+  and label. The first storage name written to it leaves a copy of the file as
+  it was beside it, `config.json.before-storage-names` (owner-only), for going
+  back to a release before.
+- A keychain dialog nobody answers: at a terminal the command waits for it;
+  without one, it ends after 60 seconds with exit 3 (`key_not_read`), and
+  `FERTEMR_KEYCHAIN_WAIT` sets another wait.
 
 ## What fertemr never does
 

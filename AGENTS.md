@@ -17,7 +17,7 @@ owns the records stream, the export file and the profile's DTOs. Every
 |---|---|
 | `src/cli.rs` | the clap tree |
 | `src/app.rs` | the commands, argument checks, output; `Env` (where sessions are kept, and whether the run is hermetic), `Host` (what `profiles` removes) and `run`, which the in-process tests call |
-| `src/auth.rs` | `auth login` (stdin, environment, 1Password or browser), `status`, `logout`, `reset`; `LoginSettings`, the profile's portal, clinic and label in config |
+| `src/auth.rs` | `auth login` (stdin, environment, 1Password or browser), `status`, `logout`, `reset` (`reset_done`, `auth-reset/v1`'s shared fields); `auth key` in `src/app.rs`, which with `auth reset` refuses `--profile`; `LoginSettings`, the profile's portal, clinic and label in config |
 | `src/session.rs` | `SessionStore`: a profile's session in the vault, keyed `<storage name>/<portal>/<label>`, and the refresh lock around every write; the only code that knows where it lives |
 | `src/portal.rs` | the portal: `PortalAddress`, `discover` (config.json), `Api` (sign-in, reads, downloads), `check_read`, and how answers map to exit codes |
 | `src/model.rs` | the portal's answers, every field optional and lenient about its JSON type |
@@ -88,6 +88,9 @@ A sign-in reads the vault's key first when the vault has any entry, whoever's
 is sent. With an empty vault the key is read only to store the session, after
 the sign-in is spent. Only `Held::Lost` may be removed unread: a keychain that
 refused, did not answer or is out of reach is an error, whatever its `reason`.
+A key read without a terminal ends after 60 seconds (exit 3, `key_not_read`):
+stop calling the command and tell the owner, since each run raises another
+dialog.
 
 ## The portal
 

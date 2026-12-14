@@ -104,7 +104,8 @@ Every command that uses a sign-in takes `--profile <NAME>`. No variable,
 default or lone profile stands in for it: without it, or with a profile that
 is not configured, the command is exit 2 and lists the configured profiles,
 before the keychain is read or a request made. `profiles`, `orgs`, `auth
-reset`, `info`, `self-update` and `completions` refuse `--profile` (exit 2).
+key`, `auth reset`, `info`, `self-update` and `completions` refuse `--profile`
+(exit 2).
 
 `fertemr profiles rename <FROM> <TO>` keeps the profile signed in. A profile
 removed and added again starts signed out. `fertemr profiles leftovers` lists
@@ -124,7 +125,9 @@ it is exit 2).
 | `documents list` / `download` | `document-list/v1` / `document-download/v1`, `document-download-batch/v1` |
 | `orgs list` / `show` | `org-list/v1` |
 | `api` | `api-response/v1`: the envelope's data, as the portal answers it |
-| `auth login` / `status` / `logout` / `reset` | `auth-login/v1` / `auth-status/v1` / `auth-logout/v1` / `auth-reset/v1` |
+| `auth login` / `status` / `logout` | `auth-login/v1` / `auth-status/v1` / `auth-logout/v1` |
+| `auth reset [--force]` | `auth-reset/v1`, the family's: `entries_removed`, and `sessions_removed`, the same count, deprecated: it goes at the next minor version; `ended_at_provider: false`, since no portal is told; `remedy`, the command that signs in again. No profile |
+| `auth key [--no-dialog\|--wait <SECONDS>]` | `auth-key/v1`: reads the vault's key past every cache and says whether macOS asked. No profile. Run it once at the screen after an install or an update and choose Always Allow |
 | `profiles list` | `profile-list/v1` |
 | `profiles add` / `rename` / `remove` | `profile-change/v1` |
 | `profiles leftovers` / `--remove` | `profile-leftovers/v1` / `profile-leftover-removed/v1` |
@@ -133,12 +136,24 @@ it is exit 2).
 | Exit code | When |
 | --- | --- |
 | 0 | ok |
-| 1 | other errors. From the keychain: the vault's key is lost (`fertemr auth reset`), a stored session does not read (`fertemr auth logout`), or the read failed with a general keychain error, which a click on Deny can be |
+| 1 | other errors. From the keychain: the vault's key is lost (`fertemr auth reset`), a stored session does not read (`fertemr auth logout`), or the read failed with a general keychain error, which a click on Deny can be. Also the vault's key not given at a terminal: its dialog was denied there, or the keychain is locked; nothing is lost, so run the command again and allow it. While the dialog is open the command waits |
 | 2 | usage |
-| 3 | not signed in, or the portal ended the session: sign in again. Or the keychain said that it refused the read, or nobody answered its dialog: the session is kept, so run the same command again and allow it |
+| 3, sign in again | not signed in, or the portal ended the session. `error.remedy` has the command |
+| 3, allow the keychain's dialog and run again | `error.reason` `key_not_read`; the session is kept and nothing is lost. The keychain refused the read, or nobody answered its dialog: a read without a terminal waits 60 seconds for it (`FERTEMR_KEYCHAIN_WAIT` sets another wait in seconds, `0` for none; do not run it again at once, since each run raises another dialog: answer it, or run `fertemr auth key` at the screen). Also `profiles leftovers` with `--no-dialog` or `--wait`, and `auth key` whenever the key was not given (a denied dialog, `--no-dialog` when one is needed, `--wait` ran out); a lost key is exit 1 from `auth key` too |
 | 4 | not found: a portal with no `config.json`, a document id the portal does not list |
 | 5 | the portal failed or its answer could not be read; the keychain is out of reach; or another fertemr held the session lock for too long. After that last one, `auth logout` and `profiles remove` have deleted the session and signed it out: run the same command again to finish |
 | 6 | a destructive command (`auth reset`, `profiles remove`, `profiles leftovers --remove`) without a terminal to ask on and without `--force` |
+
+A key that was not given has `error.reason` `key_not_read`, whatever the exit
+code: exit 1 at a terminal, exit 3 without one past its wait, and exit 3 from
+`auth key` always (cli-common's `auth key` contract, DESIGN.md §1.4). A script
+that must tell "allow the keychain's dialog" from "sign in again" reads
+`error.reason`.
+
+`records export --ndjson` that fails before its stream begins prints the error
+line, then its `--json` error document as the last line of stderr, so medrec
+reads why; stdout stays empty. `--ndjson` with `--json` is refused (exit 2),
+with its document on stdout as `--json` asks, since no stream begins.
 
 ## Signing in
 
@@ -178,6 +193,29 @@ work without the key, but then cannot tell the portal, and say so.
 A profile's storage name is the name it was added with; a profile added by
 v0.2.0 or later has 16 random hex digits after it. A rename does not change
 it.
+
+## Upgrading to v0.4.0
+
+Nothing to do for sessions. Scripts change where they relied on one of these:
+
+- `auth-reset/v1` counts what went as `entries_removed`, with
+  `ended_at_provider: false` and a `remedy`. `sessions_removed`, the same count,
+  is still there and deprecated: it goes at the next minor version.
+- `auth reset`'s line on stderr without `--json` ends with the remedy as well:
+  "sign in again:" and `fertemr auth login --browser --profile <NAME>`. A script
+  that matched the whole line reads `--json` instead.
+- A command that nobody watches no longer waits for ever for the keychain:
+  without a terminal it ends after 60 seconds with exit 3 (`key_not_read`).
+  `FERTEMR_KEYCHAIN_WAIT` sets another wait in seconds, `0` for none. At a
+  terminal nothing changes.
+- A missing, unknown or malformed `--profile` has a reason in the JSON error:
+  `profile_required`, `profile_unknown`, `profile_invalid`. Exit 2, as before.
+- `records export --ndjson` without `--json` that fails before its stream begins
+  ends stderr with its error document.
+- New: `auth key`.
+
+Going back to v0.3.0 needs nothing: the config and the vault are as v0.3.0 left
+them.
 
 ## Upgrading to v0.3.0
 
