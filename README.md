@@ -104,7 +104,8 @@ Every command that uses a sign-in takes `--profile <NAME>`. No variable,
 default or lone profile stands in for it: without it, or with a profile that
 is not configured, the command is exit 2 and lists the configured profiles,
 before the keychain is read or a request made. `profiles`, `orgs`, `auth
-reset`, `info`, `self-update` and `completions` refuse `--profile` (exit 2).
+key`, `auth reset`, `info`, `self-update` and `completions` refuse `--profile`
+(exit 2).
 
 `fertemr profiles rename <FROM> <TO>` keeps the profile signed in. A profile
 removed and added again starts signed out. `fertemr profiles leftovers` lists
@@ -137,7 +138,8 @@ it is exit 2).
 | 0 | ok |
 | 1 | other errors. From the keychain: the vault's key is lost (`fertemr auth reset`), a stored session does not read (`fertemr auth logout`), or the read failed with a general keychain error, which a click on Deny can be. Also the vault's key not given at a terminal: its dialog was denied there, or the keychain is locked; nothing is lost, so run the command again and allow it. While the dialog is open the command waits |
 | 2 | usage |
-| 3 | not signed in, or the portal ended the session: sign in again. Or the keychain said that it refused the read, or nobody answered its dialog: the session is kept, so run the same command again and allow it. Also the vault's key not given with nobody to answer: a read without a terminal that waited 60 seconds for its dialog (`FERTEMR_KEYCHAIN_WAIT` sets another wait in seconds, `0` for none; do not run it again at once, since each run raises another dialog: answer it, or run `fertemr auth key` at the screen), `profiles leftovers` with `--no-dialog` or `--wait`, and `auth key` whenever it did not get the key (a denied dialog, `--no-dialog` when one is needed, `--wait` ran out) |
+| 3, sign in again | not signed in, or the portal ended the session. `error.remedy` has the command |
+| 3, allow the keychain's dialog and run again | `error.reason` `key_not_read`; the session is kept and nothing is lost. The keychain refused the read, or nobody answered its dialog: a read without a terminal waits 60 seconds for it (`FERTEMR_KEYCHAIN_WAIT` sets another wait in seconds, `0` for none; do not run it again at once, since each run raises another dialog: answer it, or run `fertemr auth key` at the screen). Also `profiles leftovers` with `--no-dialog` or `--wait`, and `auth key` whenever the key was not given (a denied dialog, `--no-dialog` when one is needed, `--wait` ran out); a lost key is exit 1 from `auth key` too |
 | 4 | not found: a portal with no `config.json`, a document id the portal does not list |
 | 5 | the portal failed or its answer could not be read; the keychain is out of reach; or another fertemr held the session lock for too long. After that last one, `auth logout` and `profiles remove` have deleted the session and signed it out: run the same command again to finish |
 | 6 | a destructive command (`auth reset`, `profiles remove`, `profiles leftovers --remove`) without a terminal to ask on and without `--force` |
@@ -199,6 +201,9 @@ Nothing to do for sessions. Scripts change where they relied on one of these:
 - `auth-reset/v1` counts what went as `entries_removed`, with
   `ended_at_provider: false` and a `remedy`. `sessions_removed`, the same count,
   is still there and deprecated: it goes at the next minor version.
+- `auth reset`'s line on stderr without `--json` ends with the remedy as well:
+  "sign in again:" and `fertemr auth login --browser --profile <NAME>`. A script
+  that matched the whole line reads `--json` instead.
 - A command that nobody watches no longer waits for ever for the keychain:
   without a terminal it ends after 60 seconds with exit 3 (`key_not_read`).
   `FERTEMR_KEYCHAIN_WAIT` sets another wait in seconds, `0` for none. At a
